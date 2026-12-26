@@ -1,0 +1,7 @@
+e:\Perf patch\UnleashedOptimizer\1.7\Assemblies\UnleashedOptimizer.dll
+e:\Perf patch\UnleashedOptimizer\Source\UnleashedOptimizer\obj\Release\UnleashedOptimizer.csproj.AssemblyReference.cache
+e:\Perf patch\UnleashedOptimizer\Source\UnleashedOptimizer\obj\Release\UnleashedOptimizer.GeneratedMSBuildEditorConfig.editorconfig
+e:\Perf patch\UnleashedOptimizer\Source\UnleashedOptimizer\obj\Release\UnleashedOptimizer.AssemblyInfoInputs.cache
+e:\Perf patch\UnleashedOptimizer\Source\UnleashedOptimizer\obj\Release\UnleashedOptimizer.AssemblyInfo.cs
+e:\Perf patch\UnleashedOptimizer\Source\UnleashedOptimizer\obj\Release\UnleashedOptimizer.csproj.CoreCompileInputs.cache
+e:\Perf patch\UnleashedOptimizer\Source\UnleashedOptimizer\obj\Release\UnleashedOptimizer.dll

@@ -1,0 +1,575 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+
+  <!-- Tabs -->
+  <UO_Tab_Stats>Stats &amp; Health</UO_Tab_Stats>
+  <UO_Tab_PawnTicks>Pawn Ticks</UO_Tab_PawnTicks>
+  <UO_Tab_Lookups>Lookups</UO_Tab_Lookups>
+  <UO_Tab_ColonyAI>AI &amp; Work</UO_Tab_ColonyAI>
+  <UO_Tab_Managers>Managers</UO_Tab_Managers>
+  <UO_Tab_MediaUI>Media &amp; UI</UO_Tab_MediaUI>
+  <UO_Tab_Compat>Compat</UO_Tab_Compat>
+
+  <!-- Header & Presets -->
+  <UO_Settings_Header>UnleashedOptimizer</UO_Settings_Header>
+  <UO_Settings_Subtitle>High-gain, compatibility-safe TPS optimizations for RimWorld 1.7. All features are lossless unless marked as an interval option.</UO_Settings_Subtitle>
+  <UO_Settings_Summary>{0} / {1} active · {2} compat-skipped · {3} tripped · {4} calls optimized this session</UO_Settings_Summary>
+  <UO_Settings_RestartNote>Note: Toggling features mid-game takes effect immediately where supported; features that install or remove transpilers require a game restart.</UO_Settings_RestartNote>
+  <UO_Preset_Recommended>Recommended</UO_Preset_Recommended>
+  <UO_Preset_LosslessOnly>Lossless Only</UO_Preset_LosslessOnly>
+  <UO_Preset_AllOn>All On</UO_Preset_AllOn>
+  <UO_Preset_AllOff>All Off</UO_Preset_AllOff>
+
+  <!-- Badges -->
+  <UO_Badge_Active>Active</UO_Badge_Active>
+  <UO_Badge_Off>Disabled</UO_Badge_Off>
+  <UO_Badge_Compat>Stepped Aside</UO_Badge_Compat>
+  <UO_Badge_Tripped>Tripped</UO_Badge_Tripped>
+  <UO_Tag_Lossless>Lossless</UO_Tag_Lossless>
+  <UO_Tag_Configurable>Interval / Tunable</UO_Tag_Configurable>
+  <UO_Tag_Restart>Restart for IL</UO_Tag_Restart>
+
+  <!-- Tab 0: Stats & Capacities -->
+  <UO_Sec_Stats>Stat Evaluation, Tiered Caching &amp; Body Capacities — 5x-15x faster stat &amp; health calculations</UO_Sec_Stats>
+
+  <UO_Feat_FastStatEvaluation>Pre-indexed fast StatWorker evaluation</UO_Feat_FastStatEvaluation>
+  <UO_Feat_FastStatEvaluation_Short>Pre-indexes stat-affecting hediffs, genes, precepts, apparel, and comps per entity and caches StatOffsetFromGear per ThingDef.</UO_Feat_FastStatEvaluation_Short>
+  <UO_Feat_FastStatEvaluation_Tip>On every stat query, vanilla GetValueUnfinalized loops all hediffs, all precepts, all Biotech genes, all worn apparel, and all ThingComps twice (offsets then factors) even though ~90% of them never modify stats, and calls Ideo.GetRole(pawn) redundantly twice.
+
+Runs GetValueUnfinalized and StatOffsetFromGear in separate sub-patches so per-def gear offset and bladelink caching remains active even if another mod transpiles GetValueUnfinalized.
+
+Lossless: Exact vanilla stat math and evaluation order.</UO_Feat_FastStatEvaluation_Tip>
+
+  <UO_Feat_TieredStatCache>Tiered event-driven StatWorker cache</UO_Feat_TieredStatCache>
+  <UO_Feat_TieredStatCache_Short>Caches thing/pawn stats with instant invalidation on gear, hediff, skill, trait, gene, and ideo changes plus bounded over-time refreshes.</UO_Feat_TieredStatCache_Short>
+  <UO_Feat_TieredStatCache_Tip>Vanilla StatWorker.GetValue skips caching unless callers explicitly request it. This assigns each StatDef a safe cache tier:
+• Instant bypass (never cached): Mass, TerrainMoveSpeed, Health, worktable environment stats, and custom StatWorker subclasses.
+• Short TTL (default 15 ticks / 0.25s): Mood, Food, Rest, Pain, Glow, Outdoors, Age, RoomStat, and difficulty modifiers so over-time progression stays smooth.
+• Event-driven TTL (default 60 ticks / 1s): Equipment/hediff/skill/trait/gene/ideo stats, immediately invalidated whenever gear, hediffs, skills, traits, genes, life stage, or ideology change.
+
+Coexists with WOWGAG GppStatCache and steps aside automatically if a mod hijacks GetValue(StatRequest).</UO_Feat_TieredStatCache_Tip>
+  <UO_Set_StatCacheShortTicks>Volatile stat refresh interval: {0} ticks (smooth over-time mood/need/glow updates)</UO_Set_StatCacheShortTicks>
+  <UO_Set_StatCacheEventTicks>Event-driven stat refresh ceiling: {0} ticks (also invalidated instantly on changes)</UO_Set_StatCacheEventTicks>
+  <UO_Set_CacheModdedStatParts>Also short-cache unknown modded StatParts</UO_Set_CacheModdedStatParts>
+  <UO_Set_CacheModdedStatParts_Tip>When off (recommended), stats containing custom modded StatPart classes are never cached. Enable to place them in the short-TTL tier.</UO_Set_CacheModdedStatParts_Tip>
+
+  <UO_Feat_FastCapacityCalc>Pre-indexed capacity &amp; part efficiency calculation</UO_Feat_FastCapacityCalc>
+  <UO_Feat_FastCapacityCalc_Short>Evaluates only capMod-bearing hediffs/genes in CalculateCapacityLevel and O(1) part hediffs in CalculatePartEfficiency.</UO_Feat_FastCapacityCalc_Short>
+  <UO_Feat_FastCapacityCalc_Tip>Vanilla CalculateCapacityLevel loops all hediffs and genes, and CalculatePartEfficiency scans every hediff twice for every body part checked (up to 40+ parts per pawn).
+
+Uses the shared version-validated HediffSet snapshot and GenePlan cache to evaluate only relevant hediffs and genes, turning healthy body parts into O(1).
+
+Lossless: Exact capacity and part efficiency math.</UO_Feat_FastCapacityCalc_Tip>
+
+  <!-- Tab 1: Pawn Ticks -->
+  <UO_Sec_PawnTicks>Per-Tick Pawn Sub-Trackers — skips empty/idle tick work on every pawn every tick</UO_Sec_PawnTicks>
+
+  <UO_Feat_ActiveHediffTick>Active-only hediff ticking</UO_Feat_ActiveHediffTick>
+  <UO_Feat_ActiveHediffTick_Short>Tracks which hediffs and hediff comps actually override per-tick methods and skips passive scars, implants, and injuries.</UO_Feat_ActiveHediffTick_Short>
+  <UO_Feat_ActiveHediffTick_Tip>Every tick, RimWorld copies every pawn's hediff list into scratch buffers and calls Tick(), PostTick(), and ShouldRemove on every injury, missing part, implant, and scar—even when 90%+ of them do nothing per tick.
+
+UnleashedOptimizer classifies each Hediff and HediffComp type (and checks for Harmony patches) to build a thread-safe per-pawn active list, skipping idle hediffs while still catching zero-severity removals cleanly.
+
+Lossless: Identical game behavior; coexists with WOWGAG Parallel Pawn Ticking.</UO_Feat_ActiveHediffTick_Tip>
+
+  <UO_Feat_ActiveHediffIntervalTick>Active-only hediff interval ticking</UO_Feat_ActiveHediffIntervalTick>
+  <UO_Feat_ActiveHediffIntervalTick_Short>Dispatches HealthTickInterval only to active hediffs (diseases, tending, bleeding/recent injuries, comps) while preserving ageTicks and over-time healing.</UO_Feat_ActiveHediffIntervalTick_Short>
+  <UO_Feat_ActiveHediffIntervalTick_Tip>Vanilla HealthTickInterval runs TickInterval(), PostTickInterval(), and ShouldRemove on every implant, missing part, bionic, and old scar—and scans for injuries even on uninjured pawns.
+
+Separates truly age-only passive hediffs (flushing accumulated ageTicks every 250 ticks and immediately on save/dirty/death) while keeping all diseases, tend decay, immunity, regeneration, and active comps ticking every interval. Uses thread-safe buffers for WOWGAG Parallel Pawn Ticking compatibility.
+
+Lossless: Identical over-time progression.</UO_Feat_ActiveHediffIntervalTick_Tip>
+
+  <UO_Feat_ActiveGeneIntervalTick>Active-only Biotech gene interval ticking</UO_Feat_ActiveGeneIntervalTick>
+  <UO_Feat_ActiveGeneIntervalTick_Short>Skips passive xenogenes and endogenes in GeneTrackerTickInterval while keeping hemogen, dependency, and mental-break genes active.</UO_Feat_ActiveGeneIntervalTick_Short>
+  <UO_Feat_ActiveGeneIntervalTick_Tip>For Biotech pawns with 10-40 genes, vanilla GeneTrackerTickInterval checks Active and calls TickInterval() on every single gene even though ~95% have an empty TickInterval() and no mental-break MTB.
+
+Builds a version-validated per-pawn array of only active-interval genes (custom Gene subclasses or mentalBreakMtbDays &gt; 0). Coexists with WOWGAG Parallel Pawn Ticking.
+
+Lossless: Exact Biotech gene behavior.</UO_Feat_ActiveGeneIntervalTick_Tip>
+
+  <UO_Feat_FastSkillAndRecordTick>O(1) GetSkill &amp; hoisted skill/record ticks</UO_Feat_FastSkillAndRecordTick>
+  <UO_Feat_FastSkillAndRecordTick_Short>Indexes Pawn_SkillTracker.GetSkill by def index, hoists Perfect/GreatMemory checks in SkillsTickInterval, and filters RecordType.Time defs.</UO_Feat_FastSkillAndRecordTick_Short>
+  <UO_Feat_FastSkillAndRecordTick_Tip>Optimizes three frequent per-pawn paths with independent step-aside guards:
+• GetSkill: Replaces linear skill-list scans with an O(1) def-index array.
+• SkillsTickInterval: Hoists PerfectMemory/GreatMemory trait scans once per pawn and skips skills below decay level 10 (automatically steps aside if a mod patches SkillRecord.Interval).
+• RecordsTickUpdate: Iterates pre-filtered RecordType.Time defs instead of all ~55 RecordDefs every 80 ticks.
+
+Lossless: Exact skill XP decay and record tracking.</UO_Feat_FastSkillAndRecordTick_Tip>
+
+  <UO_Feat_DeferredInfectionVectorTick>Batch infection pathway age updates</UO_Feat_DeferredInfectionVectorTick>
+  <UO_Feat_DeferredInfectionVectorTick_Short>Accumulates InfectionPathway ageTicks in memory and flushes every 600 ticks or on save/read instead of iterating pathways every interval.</UO_Feat_DeferredInfectionVectorTick_Short>
+  <UO_Feat_DeferredInfectionVectorTick_Tip>Every Biotech/humanlike pawn with active infection pathways iterates its entire pathways dictionary on every interval tick solely to add delta to ageTicks, while expiry checks only run every 600 ticks.
+
+Batches delta in a thread-safe per-tracker counter and flushes on expiry checks (every 600 ticks), pathway additions/lookups, or game saves.
+
+Lossless: Identical pathway expiration and UI inspection.</UO_Feat_DeferredInfectionVectorTick_Tip>
+
+  <UO_Feat_IdleSocialAndMentalSkip>Skip off-interval social, mental &amp; relation checks</UO_Feat_IdleSocialAndMentalSkip>
+  <UO_Feat_IdleSocialAndMentalSkip_Short>Skips off-interval CurrentSocialMode in InteractionsTracker, off-interval MentalBreaker checks, and non-animal/animal mismatches in RelationsTracker.</UO_Feat_IdleSocialAndMentalSkip_Short>
+  <UO_Feat_IdleSocialAndMentalSkip_Tip>Three independent sub-patches that skip wasted per-pawn work on off-interval ticks:
+• InteractionsTrackerTickInterval: Skips CurrentSocialMode calculation whenever no interaction is queued and the 60/320 tick timer is not due.
+• MentalBreakerTickInterval: Skips off-interval random break evaluations while still decrementing mental break cooldowns accurately when awake.
+• RelationsTrackerTickInterval: Checks animal vs humanlike and hash intervals before touching directRelations or respectedMaster.
+
+Lossless: Identical social interactions, mental breaks, marriages, and bonding.</UO_Feat_IdleSocialAndMentalSkip_Tip>
+
+  <UO_Feat_FastJobFinalizeTick>Zero-work idle FinalizeTick fast path</UO_Feat_FastJobFinalizeTick>
+  <UO_Feat_FastJobFinalizeTick_Short>Skips list append-and-remove shift churn in Pawn_JobTracker.FinalizeTick when no jobs started on that tick.</UO_Feat_FastJobFinalizeTick_Short>
+  <UO_Feat_FastJobFinalizeTick_Tip>At the end of every pawn JobTracker tick, FinalizeTick() allocates a new entry onto jobsGivenRecentTicks and jobsGivenRecentTicksTextual and then immediately calls RemoveAt(0) on both lists—even when zero jobs started.
+
+Updates lastTickFinalized directly whenever jobsGivenThisTick == 0 and the tracking buffer is empty or fully elapsed, coexisting with job-limit transpilers while only stepping aside for conflicting skipping prefixes.
+
+Lossless: Identical job-loop detection.</UO_Feat_FastJobFinalizeTick_Tip>
+
+  <UO_Feat_IdleStanceAndStun>Skip idle stance, stun, and stagger ticks</UO_Feat_IdleStanceAndStun>
+  <UO_Feat_IdleStanceAndStun_Short>Skips StanceTrackerTick when standing/mobile with no stun, stagger, EMP adaptation, or active effecters, and prunes expired EMP adaptation keys.</UO_Feat_IdleStanceAndStun_Short>
+  <UO_Feat_IdleStanceAndStun_Tip>Every spawned pawn runs StunHandlerTick(), StaggerHandlerTick(), and StanceTick() every single tick even when completely idle. Additionally, vanilla StunHandler never removes zeroed DamageDef keys from adaptationTicksLeft, causing a dictionary copy on every tick forever after a pawn is ever stunned or EMP'd.
+
+This skips idle stance/stun/stagger ticks in O(1) and prunes zeroed adaptation entries.
+
+Lossless: Identical game behavior.</UO_Feat_IdleStanceAndStun_Tip>
+
+  <UO_Feat_IdleEquipmentAndVerb>Skip idle weapon &amp; verb ticks</UO_Feat_IdleEquipmentAndVerb>
+  <UO_Feat_IdleEquipmentAndVerb_Short>Skips VerbTick on idle verbs and runs EquipmentTrackerTick in its own sub-patch with cached CompEquippable lookups.</UO_Feat_IdleEquipmentAndVerb_Short>
+  <UO_Feat_IdleEquipmentAndVerb_Tip>Every spawned pawn's EquipmentTrackerTick() looks up CompEquippable via GetComp and iterates every weapon verb every tick, even though VerbTick() only does work while Bursting or maintaining effecters.
+
+Uses independent sub-patches so unarmed equipment skipping and cached CompEquippable lookups remain active even when combat mods patch VerbTracker.VerbsTick or Verb.VerbTick.
+
+Lossless: Identical game behavior.</UO_Feat_IdleEquipmentAndVerb_Tip>
+
+  <UO_Feat_FastLayDownAndSleep>Fast sleeping LayDown, BedUsable &amp; comfort ticks</UO_Feat_FastLayDownAndSleep>
+  <UO_Feat_FastLayDownAndSleep_Short>Cuts JobDriver_LayDown overhead by caching bed rest stats, bed-usable checks, sleep/wake polls, and zero-comfort animal skips.</UO_Feat_FastLayDownAndSleep_Short>
+  <UO_Feat_FastLayDownAndSleep_Tip>Every sleeping colonist, prisoner, slave, and animal runs heavy per-tick checks inside Toils_LayDown.LayDown and Toils_Bed.BedNoLongerUsable:
+• BedNoLongerUsable: Caches usable bed status for 15 ticks validated live by bed, pawn position, burning, faction, prisoner/slave/medical flags, and Odyssey vacuum.
+• Toils_LayDown.LayDown: Keeps TickResting() every tick while caching BedRestEffectiveness stats per ThingDef, polling CanFallAsleep/ShouldWakeUp on a bounded 10-tick or hediff-change cadence, and skipping GetNaturallyHealingInjuredParts LINQ when no injuries exist.
+• GainComfortFromCell/Thing: Exits immediately for animals, mechanoids, and pawns without a Comfort need before querying Comfort stats.
+
+Lossless: Preserves exact rest gain, bed thoughts, slave-room thoughts, and wake thresholds.</UO_Feat_FastLayDownAndSleep_Tip>
+
+  <UO_Feat_FastPawnPerTickHotspots>Eliminate Pawn.Suspended, gene, ability &amp; effecter tick drains</UO_Feat_FastPawnPerTickHotspots>
+  <UO_Feat_FastPawnPerTickHotspots_Short>Fixes Pawn.Suspended scanning WorldPawns twice/tick per spawned pawn and skips idle Gene.Tick, AbilityTick, and StatusEffecters.</UO_Feat_FastPawnPerTickHotspots_Short>
+  <UO_Feat_FastPawnPerTickHotspots_Tip>Targets four major per-tick hotspots inside Pawn.Tick() with independent sub-patches that coexist with WOWGAG Parallel Pawn Ticking:
+• Pawn.Suspended &amp; IsWorldPawn: Eliminates two redundant WorldPawns.GetSituation() HashSet/faction/caravan/quest scans every tick for every spawned pawn and world pawn.
+• GeneTrackerTick: Dispatches every-tick Gene.Tick() only to active Biotech genes that actually override Gene.Tick().
+• AbilitiesTick: Skips idle Ability sub-ticks (motes, sound, warmup, casting, cooldown, comps) when an ability is not casting, warming up, ending cooldown, or maintaining effecters.
+• PawnRenderer.EffectersTick: Exits in O(1) when no effecter is active and no HediffComp_Effecter or mental state provides one.
+
+Lossless: Identical game behavior and thread-safe for parallel pawn ticking.</UO_Feat_FastPawnPerTickHotspots_Tip>
+
+  <UO_Feat_FastPawnIntervalAndThink>Skip idle rope, undraft, surroundings, date &amp; voluntary-lord scans</UO_Feat_FastPawnIntervalAndThink>
+  <UO_Feat_FastPawnIntervalAndThink_Short>Skips idle RopingTick/AutoUndraft/Surroundings/Inspiration ticks, caches per-Map DayTick/DayPercent, and short-circuits empty voluntary-lord ThinkNodes.</UO_Feat_FastPawnIntervalAndThink_Short>
+  <UO_Feat_FastPawnIntervalAndThink_Tip>Six independent thread-safe sub-patches reducing per-tick Pawn DoTick and ThinkNode overhead:
+• Pawn_RopeTracker.RopingTick: Replaces per-tick LINQ Ropees.Any() calls with direct Valid/Count checks.
+• AutoUndrafter: Exits in 1 bool check whenever a pawn is not Drafted.
+• Pawn_SurroundingsTracker: Caches Ideology tree/skullspike care flags per Ideo and skips interval scans when uninterested or when zero skullspikes exist on the map.
+• InspirationHandler: Skips non-100-tick intervals when curState is null.
+• GenLocalDate.DayTick / DayPercent: Caches exact per-Map tick/percent once per tick across all pawns and plants.
+• ThinkNode_JoinVoluntarilyJoinableLord: Caches whether the map has any voluntarily joinable lord by list version to avoid scanning lordManager every think cycle.
+
+Lossless: Identical pawn behavior, dates, and ThinkNode results.</UO_Feat_FastPawnIntervalAndThink_Tip>
+
+  <UO_Feat_IdleFlightTick>Skip idle flight tracker ticks</UO_Feat_IdleFlightTick>
+  <UO_Feat_IdleFlightTick_Short>Skips FlightTick and animation re-checks for grounded pawns not on cooldown or flying jobs.</UO_Feat_IdleFlightTick_Short>
+  <UO_Feat_IdleFlightTick_Tip>Every spawned pawn invokes Pawn_FlightTracker.FlightTick() and CheckFlyAnimation() every tick, even when grounded with zero cooldown and no flying state.
+
+Skips the call in O(1) whenever the pawn is grounded, un-animated, off cooldown, and not in a flying job.
+
+Lossless: Identical game behavior.</UO_Feat_IdleFlightTick_Tip>
+
+  <UO_Feat_IdlePawnTrackers>Skip idle apparel, psychic, guest, royalty &amp; ideo ticks</UO_Feat_IdlePawnTrackers>
+  <UO_Feat_IdlePawnTrackers_Short>Fast-paths locked apparel, zero psychic entropy/psyfocus, non-prisoner/slave guests, untitled pawns, and saturated ideo certainty.</UO_Feat_IdlePawnTrackers_Short>
+  <UO_Feat_IdlePawnTrackers_Tip>Runs five independent sub-patches on per-pawn interval trackers with per-target conflict guards:
+• ApparelTracker: Checks the 60,000-tick WalkedNaked modulo before PsychologicallyNude and exits immediately when no locked apparel exists.
+• PsychicEntropyTracker: Checks the 150-tick psyfocus interval before Psylink lookups and skips idle entropy/mote work.
+• GuestTracker: Skips prison-break and slave-rebellion checks immediately for free pawns and ordinary guests.
+• RoyaltyTracker: Skips title/heir/permit loops when a pawn has none, and checks heir death before GetCurrentTitle.
+• IdeoTracker: Skips certainty factor evaluation when a pawn has no ideology or certainty is already saturated.
+
+Lossless: Exact same interval timing, quests, letters, and progression.</UO_Feat_IdlePawnTrackers_Tip>
+
+  <UO_Feat_FastMemoryThoughtTick>Single-pass MemoryThoughtInterval &amp; O(1) expiry removal</UO_Feat_FastMemoryThoughtTick>
+  <UO_Feat_FastMemoryThoughtTick_Short>Ages memories and detects expiry in one pass, skipping RemoveExpiredMemories whenever no memory expired.</UO_Feat_FastMemoryThoughtTick_Short>
+  <UO_Feat_FastMemoryThoughtTick_Tip>Every 150 ticks, vanilla MemoryThoughtHandler.MemoryThoughtInterval loops all memories twice—once to age them and again to scan for expired thoughts, removing each via linear List.Remove().
+
+Ages and checks expiration in one pass, skipping the cleanup pass when nothing expired (~98% of intervals) and removing expired items in O(1). Steps aside if any mod patches Thought_Memory expiry or removal.
+
+Lossless: Identical memory aging, expiration, and nextThought chains.</UO_Feat_FastMemoryThoughtTick_Tip>
+
+  <!-- Tab 2: Lookups & Caches -->
+  <UO_Sec_Lookups>O(1) Pawn &amp; Map Lookups — replaces repeated linear scans with version-validated indexes</UO_Sec_Lookups>
+
+  <UO_Feat_HediffSetIndex>O(1) HediffSet def &amp; injury index</UO_Feat_HediffSetIndex>
+  <UO_Feat_HediffSetIndex_Short>Uses a thread-safe per-HediffSet bloom filter and dictionary validated by list version for HasHediff, GetFirstHediffOfDef, and HasTemperatureInjury.</UO_Feat_HediffSetIndex_Short>
+  <UO_Feat_HediffSetIndex_Tip>Vanilla linearly scans a pawn's entire hediff list on every HasHediff(), GetFirstHediffOfDef(), and HasTemperatureInjury() call—hundreds of times per tick per pawn across AI, stats, UI, and modded checks.
+
+Builds a lock-free, version-validated bloom filter + def index per HediffSet so absent hediffs are rejected in nanoseconds and present ones are returned in O(1).
+
+Lossless: Exact results; automatically rebuilds whenever the hediff list version changes.</UO_Feat_HediffSetIndex_Tip>
+
+  <UO_Feat_HediffSetBodyPartIndex>O(1) HediffSet body-part &amp; health index</UO_Feat_HediffSetBodyPartIndex>
+  <UO_Feat_HediffSetBodyPartIndex_Short>Indexes missing parts, added prosthetics, and per-part hediffs for O(1) PartIsMissing, AddedPart checks, GetPartHealth, and CacheMissingPartsCommonAncestors.</UO_Feat_HediffSetBodyPartIndex_Short>
+  <UO_Feat_HediffSetBodyPartIndex_Tip>Replaces repeated linear hediff scans in PartIsMissing, HasMissingPartFor, GetMissingPartFor, HasDirectlyAddedPartFor, GetDirectlyAddedPartFor, PartOrAnyAncestorHasDirectlyAddedParts, AncestorHasDirectlyAddedParts, GetPartHealth, and CacheMissingPartsCommonAncestors using the shared version-validated HediffSet snapshot.
+
+PartIsMissing and GetPartHealth run in isolated sub-patches so other mods can override individual methods without disabling the rest.
+
+Lossless: Exact body-part and health values.</UO_Feat_HediffSetBodyPartIndex_Tip>
+
+  <UO_Feat_DisabledWorkTagsCache>Cache CombinedDisabledWorkTags &amp; quest checks</UO_Feat_DisabledWorkTagsCache>
+  <UO_Feat_DisabledWorkTagsCache_Short>Caches Pawn.CombinedDisabledWorkTags and short-circuits QuestUtility.GetWorkDisabledQuestPart when no active quest disables work.</UO_Feat_DisabledWorkTagsCache_Short>
+  <UO_Feat_DisabledWorkTagsCache_Tip>Every WorkTagIsDisabled() call recomputes CombinedDisabledWorkTags from scratch: iterating royal titles, ideology role, all hediffs, and scanning every active Quest and QuestPart in QuestManager!
+
+Caches CombinedDisabledWorkTags per pawn (invalidated on hediff/work/title/ideo/quest changes) and adds an O(1) fast path to GetWorkDisabledQuestPart when no active QuestPart_WorkDisabled exists.
+
+Lossless: Identical results with event-driven invalidation.</UO_Feat_DisabledWorkTagsCache_Tip>
+
+  <UO_Feat_MemoryThoughtIndex>O(1) memory thought index</UO_Feat_MemoryThoughtIndex>
+  <UO_Feat_MemoryThoughtIndex_Short>Indexes MemoryThoughtHandler by ThoughtDef (validated by list version) for instant GetFirstMemoryOfDef and NumMemoriesOfDef.</UO_Feat_MemoryThoughtIndex_Short>
+  <UO_Feat_MemoryThoughtIndex_Tip>GetFirstMemoryOfDef() and NumMemoriesOfDef() are called frequently during mood updates, social interactions, and terrain/weather thought ticks, scanning every memory in the list linearly.
+
+Maintains a thread-safe, version-validated bloom filter and per-def count/first-entry index.
+
+Lossless: Exact results.</UO_Feat_MemoryThoughtIndex_Tip>
+
+  <UO_Feat_DangerRoomTempCache>Cache safe-temperature room lookup</UO_Feat_DangerRoomTempCache>
+  <UO_Feat_DangerRoomTempCache_Short>Caches passable, unfogged player-map room temperatures for GenTemperature.FactionOwnsPassableRoomInTemperatureRange.</UO_Feat_DangerRoomTempCache_Short>
+  <UO_Feat_DangerRoomTempCache_Tip>Every pathfind and work scan calls Pawn.NormalMaxDanger() -> DangerUtility, which for pawns with minor hypothermia or heatstroke scans every Room on the map (including fogged and impassable wall rooms).
+
+Caches a compact array of passable, unfogged room temperatures per map, invalidated when rooms change, equalize temperature, or receive pushed heat (max 30-tick fallback).
+
+Lossless: Matches vanilla room temperatures accurately.</UO_Feat_DangerRoomTempCache_Tip>
+
+  <UO_Feat_PlanetLongLatCache>Cache PlanetLayer tile coordinates</UO_Feat_PlanetLongLatCache>
+  <UO_Feat_PlanetLongLatCache_Short>Caches PlanetLayer.LongLatOf(tileID) trigonometry results used by GenLocalDate during mood, thought, and plant ticks.</UO_Feat_PlanetLongLatCache_Short>
+  <UO_Feat_PlanetLongLatCache_Tip>Every GenLocalDate check on a pawn or plant calls PlanetLayer.LongLatOf(tile), running 3D tile-center projection plus Mathf.Atan2 and Mathf.Asin each time even though map tile coordinates are constant.
+
+Caches results lock-free in an 8-slot fast cache backed by a per-layer dictionary.
+
+Lossless: Exact tile longitude/latitude values.</UO_Feat_PlanetLongLatCache_Tip>
+
+  <UO_Feat_FastThingFilterAllows>Fast ThingFilter, category &amp; quality checks</UO_Feat_FastThingFilterAllows>
+  <UO_Feat_FastThingFilterAllows_Short>Caches ThingDef category trees, CompQuality flags, and applicable SpecialThingFilters per def inside ThingFilter.Allows.</UO_Feat_FastThingFilterAllows_Short>
+  <UO_Feat_FastThingFilterAllows_Tip>Every haul, bill, storage, and outfit check calls ThingFilter.Allows(Thing), walking category parent chains, scanning ThingDef comps for CompQuality, and running every disallowed SpecialThingFilterWorker against unrelated item types.
+
+Pre-computes ancestor category indices and CompQuality flags per ThingDef, and indexes each ThingFilter by (disallowedSpecialFilters version, ThingDef) so workers only run on matching item defs.
+
+Lossless: Exact filter, category, and quality matching.</UO_Feat_FastThingFilterAllows_Tip>
+
+  <UO_Feat_RoomLevelRegionDangerCache>Same-tick room-level Region.DangerFor cache</UO_Feat_RoomLevelRegionDangerCache>
+  <UO_Feat_RoomLevelRegionDangerCache_Short>Shares Region.DangerFor(Pawn) results across all regions in the same Room during BFS traversals, validated by exact temperature &amp; vacuum.</UO_Feat_RoomLevelRegionDangerCache_Short>
+  <UO_Feat_RoomLevelRegionDangerCache_Tip>Vanilla caches Region.DangerFor(Pawn) per individual 12x12 Region, so pathfinding across a large outdoor area or warehouse recomputes SafeTemperatureRange() and Danger for every single region in that Room.
+
+Caches danger lock-free per Room (keyed by pawn ID, tick, exact room temperature bits, and vacuum threshold) using a thread-safe per-pawn SafeTemperatureRange slot.
+
+Lossless: Exact temperature and vacuum danger results.</UO_Feat_RoomLevelRegionDangerCache_Tip>
+
+  <UO_Feat_FastGeneLookup>O(1) Biotech gene lookup index</UO_Feat_FastGeneLookup>
+  <UO_Feat_FastGeneLookup_Short>Indexes Pawn_GeneTracker.HasActiveGene and GetGene via a 128-bit bloom filter and dictionary validated by gene-list version and overrides.</UO_Feat_FastGeneLookup_Short>
+  <UO_Feat_FastGeneLookup_Tip>Vanilla scans every Biotech xenogene and endogene linearly on every HasActiveGene() and GetGene() query across AI, stats, work, and mod checks.
+
+For pawns with more than 6 genes, builds a thread-safe bloom filter + def index invalidated on gene additions, removals, or overrides; pawns with 6 or fewer genes stay on a zero-overhead inline loop.
+
+Lossless: Exact results; coexists with WOWGAG Parallel Pawn Ticking.</UO_Feat_FastGeneLookup_Tip>
+
+  <UO_Feat_FastIdeoLookup>O(1) Ideology precept, role &amp; thought lookups</UO_Feat_FastIdeoLookup>
+  <UO_Feat_FastIdeoLookup_Short>Indexes Ideo.GetRole(Pawn), GetPrecept, situational-thought precepts, weapon dispositions, venerated animals, and build checks.</UO_Feat_FastIdeoLookup_Short>
+  <UO_Feat_FastIdeoLookup_Tip>RimWorld repeatedly scans every precept and role in a pawn's Ideo across stat calculations, thought recalculation, weapon scoring, and construction checks.
+
+Maintains version- and role-epoch-validated dictionaries per Ideo (plus full support for custom modded Precept_Role subclasses) in independent sub-patches so GetRole and precept queries run in O(1).
+
+Lossless: Identical ideology roles, precepts, and thoughts.</UO_Feat_FastIdeoLookup_Tip>
+
+  <UO_Feat_FastFactionRelationLookup>O(1) Faction relation lookup</UO_Feat_FastFactionRelationLookup>
+  <UO_Feat_FastFactionRelationLookup_Short>Replaces linear Faction.RelationWith scans with a loadID-indexed array and overflow map validated by list version.</UO_Feat_FastFactionRelationLookup_Short>
+  <UO_Feat_FastFactionRelationLookup_Tip>Every hostility, goodwill, trade, and target check calls Faction.RelationWith(Faction), linearly scanning the faction's relations list each time.
+
+Indexes relations by Faction.loadID in a lock-free version-validated snapshot whenever a faction tracks more than 4 relations.
+
+Lossless: Exact relation objects and dummy-fallback semantics.</UO_Feat_FastFactionRelationLookup_Tip>
+
+  <UO_Feat_FastDirectRelationIndex>O(1) direct social-relation queries</UO_Feat_FastDirectRelationIndex>
+  <UO_Feat_FastDirectRelationIndex_Short>Indexes DirectRelationExists, GetDirectRelation, GetFirstDirectRelationPawn, and GetDirectRelationsCount by PawnRelationDef.</UO_Feat_FastDirectRelationIndex_Short>
+  <UO_Feat_FastDirectRelationIndex_Tip>Pawns with many bonds, family ties, or breeding lineages repeatedly scan the entire directRelations list linearly on every relation query.
+
+Buckets relations by PawnRelationDef (with pair lookup when a bucket exceeds 8 entries) validated by list version, while using a fast inline loop for pawns with 6 or fewer relations.
+
+Lossless: Exact ordering and predicate semantics.</UO_Feat_FastDirectRelationIndex_Tip>
+
+  <!-- Tab 3: AI, Bills & Map -->
+  <UO_Sec_ColonyAI>Colony AI, Production Bills &amp; Map Updates</UO_Sec_ColonyAI>
+
+  <UO_Feat_BillProductCountCache>Cache workbench bill product counts &amp; skip checks</UO_Feat_BillProductCountCache>
+  <UO_Feat_BillProductCountCache_Short>Caches "Do until you have X" product counts with item-mutation invalidation, and deduplicates fixed-workbench ShouldSkip checks.</UO_Feat_BillProductCountCache_Short>
+  <UO_Feat_BillProductCountCache_Tip>Every idle/crafting colonist scanning workbenches runs Bill_Production.ShouldDoNow() -> RecipeWorkerCounter.CountProducts() from scratch—scanning map items, minified things, haul sources, and pawn gear repeatedly.
+
+Caches product counts per bill and invalidates immediately when matching items spawn, despawn, split, merge, or finish bills (always bypassed for right-click float menus). Also memoizes fixed-workbench ShouldSkip within the same tick.
+
+Configurable TTL: Default 60 ticks with instant item invalidation; set to 1 tick for strict per-tick freshness.</UO_Feat_BillProductCountCache_Tip>
+  <UO_Set_BillCacheTicks>Bill product count cache TTL: {0} ticks (1 = same-tick only; invalidated early on item changes)</UO_Set_BillCacheTicks>
+  <UO_Set_CacheCustomBillCounters>Also cache modded RecipeWorkerCounter subclasses</UO_Set_CacheCustomBillCounters>
+  <UO_Set_CacheCustomBillCounters_Tip>When disabled (recommended), only vanilla RecipeWorkerCounter bills are cached. Enable only if modded custom bill counters are slowing down your colony.</UO_Set_CacheCustomBillCounters_Tip>
+
+  <UO_Feat_PeacefulHostilityReject>O(1) peaceful-map hostility short-circuit</UO_Feat_PeacefulHostilityReject>
+  <UO_Feat_PeacefulHostilityReject_Short>Skips 18–24 region BFS in EnemiesAreNearby and turret scans via O(1) AttackTargetsCache counts or cached HostileTo checks.</UO_Feat_PeacefulHostilityReject_Short>
+  <UO_Feat_PeacefulHostilityReject_Tip>Every 100 ticks per pawn, MindState runs a 18–24 region BFS in EnemiesAreNearby, and every active turret periodically runs TryFindNewTarget().
+
+Checks map.attackTargetsCache counts in O(1) when GenHostility.HostileTo is unpatched; if mods patch HostileTo, automatically switches to a 15-tick cached AttackTargetsCache.allTargets check calling the real patched HostileTo so custom hostility rules remain honored.
+
+Lossless: Identical target and enemy detection.</UO_Feat_PeacefulHostilityReject_Tip>
+
+  <UO_Feat_RoomStatsAndTemp>Zero-alloc room stats &amp; temp overlay skip</UO_Feat_RoomStatsAndTemp>
+  <UO_Feat_RoomStatsAndTemp_Short>Eliminates LINQ allocations in Room.UpdateRoomStatsAndRole and skips rebuilding the temperature overlay drawer while the overlay is hidden.</UO_Feat_RoomStatsAndTemp_Short>
+  <UO_Feat_RoomStatsAndTemp_Tip>Vanilla Room.UpdateRoomStatsAndRole() allocates LINQ OrderByDescending and MaxBy closures on every room stat rebuild, and MapTemperatureTick() dirties the temperature overlay mesh every 60 ticks even when the overlay is turned off.
+
+Replaces LINQ with pre-sorted arrays and skips hidden overlay dirtying (re-dirtying instantly when toggled on). Optional cooldown below throttles non-structural item-drop room stat dirtying.
+
+Lossless by default (when cooldown = 0).</UO_Feat_RoomStatsAndTemp_Tip>
+  <UO_Set_RoomStatCooldownTicks>Item-change room stat dirty cooldown: {0} ticks (0 = lossless vanilla)</UO_Set_RoomStatCooldownTicks>
+
+  <UO_Feat_ApparelOptimizePreFilter>Apparel score early-reject &amp; dedup scan</UO_Feat_ApparelOptimizePreFilter>
+  <UO_Feat_ApparelOptimizePreFilter_Short>Rejects locked/forced apparel conflicts early and removes the duplicate haul-source scan in independent sub-patches.</UO_Feat_ApparelOptimizePreFilter_Short>
+  <UO_Feat_ApparelOptimizePreFilter_Tip>When colonists evaluate outfits, ApparelScoreGain() computes full ApparelScoreRaw() (multiple stat queries) before checking if a locked/forced piece of worn apparel prevents equipping it. Also, TryGiveJob() in 1.7 passes lookInHaulSources: true and then manually loops AllHaulSourcesListForReading again.
+
+Runs ApparelScoreGain pre-filtering and TryGiveJob haul-source deduplication in separate sub-patches so haul-source deduplication stays active even if combat mods patch ApparelScoreGain.
+
+Lossless: Identical apparel choices.</UO_Feat_ApparelOptimizePreFilter_Tip>
+
+  <UO_Feat_FastPawnGeneration>Fast backstory, weapon, apparel, trait &amp; relation pawn generation</UO_Feat_FastPawnGeneration>
+  <UO_Feat_FastPawnGeneration_Short>Eliminates multi-second caravan/raid spawn lag spikes by indexing backstories, weapons, apparel pools, trait weights, and relation pools.</UO_Feat_FastPawnGeneration_Short>
+  <UO_Feat_FastPawnGeneration_Tip>Six independent sub-patches crush PawnGenerator stalls during trader caravan, visitor, and raid events without touching Name.UsedThisGame or main GeneratePawn hooks:
+• FillBackstorySlotShuffled: Replaces O(N^2) LINQ BackstoryDef scanning with cached per-filter compatibility arrays.
+• PawnWeaponGenerator: Non-invasively narrows allWeaponPairs by PawnKindDef weaponTags during weapon selection (preserving CE and modded weapon patches).
+• PawnApparelGenerator: Non-invasively narrows apparel pairs for tag-based kinds, GenerateApparelOfDefFor, and free warmth/toxic/vacuum checks (keeping specificApparelRequirements untouched for WOWGAG GppReqApparel compatibility), plus pre-filters usableApparel once per set.
+• GenerateTraitsFor &amp; TryGenerateSexualityTraitFor: Uses gender cumulative-weight binary search instead of scanning all TraitDefs per roll.
+• GeneratePawnRelations: Reuses same-tick race-filtered world/map pawn pools across batch spawns.
+
+Lossless: Identical pawn stats, gear, traits, and relations.</UO_Feat_FastPawnGeneration_Tip>
+
+  <UO_Feat_RegionHaulSourceAndStoreFusion>Fast region haulSources &amp; single-pass StoreCell</UO_Feat_RegionHaulSourceAndStoreFusion>
+  <UO_Feat_RegionHaulSourceAndStoreFusion_Short>Uses region haulSources directly in ClosestThingReachable and fuses StoreUtility.IsGoodStoreCell's 5 cell scans into 1 pass.</UO_Feat_RegionHaulSourceAndStoreFusion_Short>
+  <UO_Feat_RegionHaulSourceAndStoreFusion_Tip>Two high-frequency colony AI optimizations in independent sub-patches:
+• ClosestThingReachable (lookInHaulSources: true): Reads reg.ListerThings.haulSources directly instead of iterating every Building in every visited region (skipping ~98% of regions in 1 instruction with zero allocations).
+• IsGoodStoreCell &amp; NoStorageBlockersIn: Fuses 5 separate thingGrid/edificeGrid scans into 1 single pass before reservation and reachability checks.
+
+Lossless: Exact same targets and stockpile validation.</UO_Feat_RegionHaulSourceAndStoreFusion_Tip>
+
+  <UO_Feat_FoodOptimalityMemo>Same-tick FoodOptimality mood memoization</UO_Feat_FoodOptimalityMemo>
+  <UO_Feat_FoodOptimalityMemo_Short>Memoizes ThoughtsFromIngesting mood optimality offsets per eater and meal/stuff/quality/rot/ingredient signature within the tick.</UO_Feat_FoodOptimalityMemo_Short>
+  <UO_Feat_FoodOptimalityMemo_Tip>When a hungry colonist scans freezers, FoodOptimality() recomputes full ThoughtsFromIngesting() (traits, precept ideology events, ingredient lists) for every single meal stack—hundreds of identical simple/fine meal evaluations per search.
+
+Invokes the real (including modded) ThoughtsFromIngesting once per unique stack signature and memoizes the resulting mood offset for matching stacks on the same tick.
+
+Lossless: Exact food scoring and choices.</UO_Feat_FoodOptimalityMemo_Tip>
+
+  <UO_Feat_FastThoughtOpinionOffset>Single-pass TotalOpinionOffset aggregation</UO_Feat_FastThoughtOpinionOffset>
+  <UO_Feat_FastThoughtOpinionOffset_Short>Groups and scores all social thoughts between two pawns in a single pass instead of re-querying GetSocialThoughts once per distinct thought group.</UO_Feat_FastThoughtOpinionOffset_Short>
+  <UO_Feat_FastThoughtOpinionOffset_Tip>Vanilla ThoughtHandler.TotalOpinionOffset() fetches all social thoughts once for distinct groups and then calls OpinionOffsetOfGroup() for every group—re-scanning memory and situational thoughts O(G) times per opinion check.
+
+Collects GetSocialThoughts(otherPawn) once into thread-local scratch buffers and evaluates every thought group in one linear pass.
+
+Lossless: Identical opinion totals with thread-safe scratch buffers.</UO_Feat_FastThoughtOpinionOffset_Tip>
+
+  <UO_Feat_FastBeautyCellCalc>Fast CellBeauty &amp; single-room FillBeautyRelevantCells</UO_Feat_FastBeautyCellCalc>
+  <UO_Feat_FastBeautyCellCalc_Short>Caches terrain beauty stats, checks EverHaulable before SlotGroup lookup in CellBeauty, and avoids HashSet room work in single-room beauty scans.</UO_Feat_FastBeautyCellCalc_Short>
+  <UO_Feat_FastBeautyCellCalc_Tip>Two independent beauty optimizations:
+• CellBeauty: Caches TerrainDef Beauty and BeautyOutdoors abstract stats once per TerrainDef and skips GetSlotGroup() completely for buildings, plants, filth, and non-haulable items.
+• FillBeautyRelevantCells: Uses direct Room pointer comparison instead of HashSet&lt;Room&gt; lookups whenever the center cell is not inside a doorway.
+
+Lossless: Exact room and needle beauty scores.</UO_Feat_FastBeautyCellCalc_Tip>
+
+  <UO_Feat_FastHaulStorageIndex>Pre-indexed non-slot storage &amp; priority short-circuits</UO_Feat_FastHaulStorageIndex>
+  <UO_Feat_FastHaulStorageIndex_Short>Pre-indexes non-slot haul destinations, short-circuits IsInValidBestStorage at max priority, and rejects non-haulables before IsForbidden.</UO_Feat_FastHaulStorageIndex_Short>
+  <UO_Feat_FastHaulStorageIndex_Tip>Three independent sub-patches on colony storage and hauling:
+• TryFindBestBetterNonSlotGroupStorageFor: Iterates a cached non-slot destination array instead of scanning hundreds of shelf/stockpile SlotGroupParents every haul check.
+• IsInValidBestStorage: Returns true in O(1) when the item's current storage already matches or exceeds the map's highest storage priority.
+• ShouldBeHaulable: Checks def.EverHaulable before IsForbidden, skipping forbidden/ritual checks on buildings, plants, pawns, and filth.
+
+Lossless: Identical hauling and storage behavior.</UO_Feat_FastHaulStorageIndex_Tip>
+
+  <UO_Feat_FastRoomSizeAndNeeds>Lock-free room-space grid &amp; O(1) TryGetNeed</UO_Feat_FastRoomSizeAndNeeds>
+  <UO_Feat_FastRoomSizeAndNeeds_Short>Caches Need_RoomSize scores per cell per map topology version (with 100-cell curve cap) and indexes Pawn_NeedsTracker.TryGetNeed by def index.</UO_Feat_FastRoomSizeAndNeeds_Short>
+  <UO_Feat_FastRoomSizeAndNeeds_Tip>Two independent sub-patches:
+• Need_RoomSize.SpacePerceptibleNow: Vanilla samples 197 radial cells around a pawn every 150 ticks. Caches cell scores atomically per map region/roof version and early-exits as soon as the 100-cell Spacious curve cap is reached.
+• Pawn_NeedsTracker.TryGetNeed(NeedDef): Replaces linear need-list scans (including PrefersIndoors/PrefersOutdoors checks) with an O(1) def-index array.
+
+Lossless: Identical room-size perceptions and need lookups; safe for parallel pawn ticking.</UO_Feat_FastRoomSizeAndNeeds_Tip>
+
+  <!-- Tab 4: Managers & Lists -->
+  <UO_Sec_Managers>Global Managers &amp; O(1) Colony List Indexing</UO_Sec_Managers>
+
+  <UO_Feat_FastReachabilityCache>Pawn-partitioned ReachabilityCache</UO_Feat_FastReachabilityCache>
+  <UO_Feat_FastReachabilityCache_Short>Partitions ReachabilityCache by Pawn so ClearFor and ClearForHostile are O(1) instead of scanning thousands of cached entries.</UO_Feat_FastReachabilityCache_Short>
+  <UO_Feat_FastReachabilityCache_Tip>Vanilla stores every (DistrictA, DistrictB, TraverseParms) pair in one giant flat dictionary. ClearFor(pawn) scans every entry linearly, and ClearForHostile(thing) evaluates pawn.HostileTo() on thousands of entries whenever doors, walls, or hostility change.
+
+Partitions cached results into thread-safe per-Pawn sub-dictionaries, turning ClearFor into O(1) removal and shrinking ClearForHostile to one check per unique pawn.
+
+Lossless: Identical reachability results.</UO_Feat_FastReachabilityCache_Tip>
+
+  <UO_Feat_QuestAndTaleTick>Indexed QuestManager &amp; TaleManager ticks</UO_Feat_QuestAndTaleTick>
+  <UO_Feat_QuestAndTaleTick_Short>Skips already-cleaned historical quests in QuestManagerTick and skips TaleManagerTick until the earliest expirable tale is due.</UO_Feat_QuestAndTaleTick_Short>
+  <UO_Feat_QuestAndTaleTick_Tip>In long colonies, QuestManagerTick() iterates hundreds of historical quests every single tick just to check TicksSinceCleanup, and TaleManagerTick() scans the entire tales list backwards every tick even when no tale can expire for days.
+
+Maintains a compact pending list of un-cleared historical quests and tracks the earliest tale expiration tick.
+
+Lossless: Identical quest cleanup and tale expiration timing.</UO_Feat_QuestAndTaleTick_Tip>
+
+  <UO_Feat_FastColonyIndexes>O(1) colony list &amp; pollution indexes</UO_Feat_FastColonyIndexes>
+  <UO_Feat_FastColonyIndexes_Short>Accelerates ListerMergeables, WorkGiver_Grower hydroponics lookup, PollutionGrid.TotalPollutionPercent, and TickList backward deregistration.</UO_Feat_FastColonyIndexes_Short>
+  <UO_Feat_FastColonyIndexes_Tip>Combines four surgical O(N) -> O(1) fixes:
+• ListerMergeables: O(1) dictionary index + swap-remove instead of linear Contains/Remove.
+• WorkGiver_Grower: Maintains a Building_PlantGrower list instead of scanning all colony buildings.
+• PollutionGrid: Caches AllPollutableCells.Count instead of running a full-map LINQ scan on every check.
+• TickList: Searches backwards when deregistering short-lived projectiles/motes.
+
+Lossless: Exact same results with per-target conflict guards.</UO_Feat_FastColonyIndexes_Tip>
+
+  <UO_Feat_ResourceCounterCoalesce>Coalesce ResourceCounter bulk updates</UO_Feat_ResourceCounterCoalesce>
+  <UO_Feat_ResourceCounterCoalesce_Short>Coalesces repeated CheckUpdateResource() calls within a tick into a single UpdateResourceCounts() flush on first read.</UO_Feat_ResourceCounterCoalesce_Short>
+  <UO_Feat_ResourceCounterCoalesce_Tip>When multiple items are spawned, hauled, split, or unloaded in the same tick, ThingOwner calls ResourceCounter.CheckUpdateResource() each time—re-scanning every stockpile on the map repeatedly in a single tick.
+
+Marks the ResourceCounter dirty and flushes UpdateResourceCounts() once when read (or by the end of the tick), turning N full-map scans into 1.
+
+Lossless: Every reader sees up-to-date counts.</UO_Feat_ResourceCounterCoalesce_Tip>
+
+  <UO_Feat_FastBuildingAndComponent>O(1) ListerBuildings, active GameComponents &amp; kidnapped skip</UO_Feat_FastBuildingAndComponent>
+  <UO_Feat_FastBuildingAndComponent_Short>Indexes colonist buildings by def/group, dispatches GameComponentTick only to active components, and skips empty KidnappedPawnsTrackers.</UO_Feat_FastBuildingAndComponent_Short>
+  <UO_Feat_FastBuildingAndComponent_Tip>Three independent sub-patches with zero overlap against other performance mods:
+• ListerBuildings: Indexes ColonistsHaveBuilding, ColonistsHaveResearchBench, AllBuildingsColonistOfDef, and AllBuildingsColonistOfGroup by list version (never touches ColonistsHaveBuildingWithPowerOn).
+• GameComponentUtility.GameComponentTick: Skips ~75% of GameComponents whose GameComponentTick() is an unpatched empty base no-op.
+• KidnappedPawnsTrackerTick: Skips factions that have zero kidnapped pawns in O(1).
+
+Lossless: Identical building lookups, component ticks, and faction behavior.</UO_Feat_FastBuildingAndComponent_Tip>
+
+  <UO_Feat_FastPassiveThingComps>Optimize passive ThingComps &amp; solar/schedule checks</UO_Feat_FastPassiveThingComps>
+  <UO_Feat_FastPassiveThingComps_Short>Skips armed CompFireOverlay ticks, caches solar roof factors and daily schedules, and optimizes HeatPusher, Spawner, and Maintainable comps.</UO_Feat_FastPassiveThingComps_Short>
+  <UO_Feat_FastPassiveThingComps_Tip>Six targeted optimizations for passive ThingComps on buildings and props:
+• CompFireOverlay: Skips CompTick once startedGrowingAtTick is armed on burning torches and campfires.
+• CompPowerPlantSolar: Caches RoofedPowerOutputFactor per map roof-edit epoch instead of scanning cells every tick.
+• CompSchedule: Caches Allowed status between daily transition boundaries while respecting gravship tile moves.
+• CompHeatPusherPowered: Checks power, fuel, breakdown, and flick state before querying AmbientTemperature.
+• CompSpawner &amp; CompMaintainable: Caches comp/hash references while keeping live ticksSinceMaintain precision.
+
+Lossless: Identical building power, heat, spawning, and maintenance behavior.</UO_Feat_FastPassiveThingComps_Tip>
+
+  <UO_Feat_SafeThingTickThrottle>Safe periodic tick throttling (frozen &amp; stable climate)</UO_Feat_SafeThingTickThrottle>
+  <UO_Feat_SafeThingTickThrottle_Short>Throttles frozen CompRottable ticks and idle/equalized heaters, coolers, and vents while skipping empty TemporaryThingDrawer and quiet FireWatcher scans.</UO_Feat_SafeThingTickThrottle_Short>
+  <UO_Feat_SafeThingTickThrottle_Tip>Safe adaptive tick throttling for low-volatility periodic entities:
+• CompRottable: Checks frozen items at 1/N frequency (default 4x) and wakes immediately if carried or moved to a new cell.
+• Building_Heater / Cooler / Vent: Throttles idle or already-equalized climate buildings cleanly (skips vacuum maps on vents).
+• TemporaryThingDrawer &amp; FireWatcher: O(1) skips when empty or off 426-tick cadence with zero active fires.
+
+Configurable factor (Lossless at 1x); default settings eliminate redundant freezer and climate ticks with zero drift.</UO_Feat_SafeThingTickThrottle_Tip>
+  <UO_Set_FrozenRottableThrottleFactor>Frozen rottable check interval multiplier: {0}x (1x = every tick)</UO_Set_FrozenRottableThrottleFactor>
+  <UO_Set_ClimateBuildingThrottleFactor>Stable heater/cooler/vent interval multiplier: {0}x (1x = every rare tick)</UO_Set_ClimateBuildingThrottleFactor>
+
+  <UO_Feat_FastPlantTickAndGrowth>Aggressive plant tick &amp; growth optimization</UO_Feat_FastPlantTickAndGrowth>
+  <UO_Feat_FastPlantTickAndGrowth_Short>Batches non-sown vanilla plant ticks (default 6x), skips mature/resting growth and outdoor leafless checks, coalesces temp/glow queries, and drops leaf motes.</UO_Feat_FastPlantTickAndGrowth_Short>
+  <UO_Feat_FastPlantTickAndGrowth_Tip>High-impact optimization for forest, jungle, and heavily vegetated maps:
+• Wild Plant Tick Batching: Non-sown vanilla plants without active CompTickLong comps tick at 1/N frequency (default 6x = every 12,000 ticks) with exact scaled growth, aging, unlit, and damage math. Player crops, special trees (Anima/Gauranlen/Harbinger/Polux), and modded Plant subclasses always tick normally.
+• Fast Single-Pass Plant.TickLong: Caches per-map per-tick environment (OutdoorTemp, DayPercent, resting state, Blight count, weather/DLC conditions), skips growth math on mature plants and resting hours, reuses Room temperature, and avoids per-plant outdoor GlowGrid scans.
+• CheckMakeLeafless &amp; IngestibleNow: Outdoor temperature fast-exit and zero-snow/sand fast paths.
+• Falling Leaf Motes: Suppresses Mote_Leaf spawns (or culls off-screen leaves) that clog DynamicDrawManager and MoteCounter on tree-dense maps.
+
+Coexists cleanly with WOWGAG Performance Patch; sets 1x and leaf motes on under Lossless Only.</UO_Feat_FastPlantTickAndGrowth_Tip>
+  <UO_Set_WildPlantTickMultiplier>Wild plant tick batch multiplier: {0}x (1x = vanilla 2000 ticks, crops unaffected)</UO_Set_WildPlantTickMultiplier>
+  <UO_Set_DisableLeafMotes>Suppress decorative falling tree leaf motes (recommended)</UO_Set_DisableLeafMotes>
+  <UO_Set_DisableLeafMotes_Tip>Eliminates Mote_Leaf spawning, ticking, and drawing from trees in heavily forested biomes. Saves both TickList and DynamicDrawManager overhead.</UO_Set_DisableLeafMotes_Tip>
+
+  <UO_Feat_FastWildPlantAndVisuals>Fast wild plant spawner, plant printing &amp; fall shaders</UO_Feat_FastWildPlantAndVisuals>
+  <UO_Feat_FastWildPlantAndVisuals_Short>Throttles WildPlantSpawner cycles with region saturation caching, hoists invariant checks in Plant.Print, and caches PlantFallColors shader globals.</UO_Feat_FastWildPlantAndVisuals_Short>
+  <UO_Feat_FastWildPlantAndVisuals_Tip>Three plant-ecosystem and rendering optimizations:
+• WildPlantSpawner: Throttles per-tick map scanning per configurable multiplier (default 5x) with step-scaled desired-plant accounting and caches Region-level SaturatedAt(true) checks for 600 ticks to eliminate repeated BFS traversals on saturated forests.
+• Plant.Print: Hoists Graphic, SnowOverlayGraphic, snow depth, wind-exposure colors, and HashOffset lookups out of the multi-mesh grass/shrub loop.
+• PlantFallColors: Updates fall-color shader globals only when map, tile, or day changes instead of every rendered frame.
+
+Lossless visuals/behavior at 1x spawner multiplier.</UO_Feat_FastWildPlantAndVisuals_Tip>
+  <UO_Set_WildPlantSpawnerThrottleFactor>Wild plant spawner throttle multiplier: {0}x (1x = every tick)</UO_Set_WildPlantSpawnerThrottleFactor>
+
+  <UO_Feat_FastWorldTick>Staggered WorldObjects, WorldPawns &amp; Faction ticks</UO_Feat_FastWorldTick>
+  <UO_Feat_FastWorldTick_Short>Coexists with WOWGAG, classifies WorldObjects into 3 tiers, batches dead WorldPawn sweeps (250 ticks), and batches Faction goodwill timers.</UO_Feat_FastWorldTick_Short>
+  <UO_Feat_FastWorldTick_Tip>Vanilla ticks every WorldObject, WorldPawn dead-set check, and Faction natural-goodwill timer on every single tick—consuming 25–30%+ of total tick time on busy worlds:
+• WorldObjectsHolderTick (3-tier classifier, coexists with WOWGAG GppWorldIdle): Keeps Caravans, loaded map parents, selected objects, ConditionCauser/RaidSource sites, and custom CompTick objects ticking every tick; runs unknown modded TickInterval objects on exact 15-tick off-screen / 1-tick world-screen cadence; staggers verified idle vanilla map-less settlements/sites by the configurable interval below with exact delta delivery.
+• WorldPawnsTick: Skips empty alive-pawn copies, runs dead-pawn discard sanity checks every 250 ticks, and checks the 7500-tick tend cadence before caravan/pod scans.
+• Faction.CheckReachNaturalGoodwill: Evaluates BaseGoodwillWith and NaturalGoodwill every 64 ticks (adding 64 to the 3,000,000-tick timer) instead of every tick.
+
+Lossless under Lossless Only (15-tick vanilla off-screen UpdateRateTicks); default Recommended staggers passive vanilla world objects to 60 ticks.</UO_Feat_FastWorldTick_Tip>
+  <UO_Set_WorldObjectTickInterval>Passive off-screen WorldObject tick interval: {0} ticks (15 = lossless vanilla)</UO_Set_WorldObjectTickInterval>
+
+  <UO_Feat_FastSingleTickManagers>Active-only Map/WorldComponents, DateNotifier, Scenario &amp; GameEnd</UO_Feat_FastSingleTickManagers>
+  <UO_Feat_FastSingleTickManagers_Short>Dispatches MapComponent/WorldComponent/Scenario ticks only to overriding types and skips redundant DateNotifier, GameEnd, and LetterStack work.</UO_Feat_FastSingleTickManagers_Short>
+  <UO_Feat_FastSingleTickManagers_Tip>Five independent sub-patches trimming fixed per-tick SingleTick, WorldTick, and MapPostTick overhead:
+• MapComponentTick &amp; WorldComponentTick: Caches version-validated arrays of only MapComponents/WorldComponents that actually override MapComponentTick/WorldComponentTick.
+• DateNotifierTick: Evaluates season transitions cleanly on 250-tick boundaries and map count changes instead of every tick.
+• TickScenario: Skips empty base ScenParts.
+• GameEndTick &amp; LetterStackTick: Skips redundant LetterStack scans when not ending and exits early when queues and letters are empty.
+
+Lossless: Exact same manager, season, scenario, and letter behavior.</UO_Feat_FastSingleTickManagers_Tip>
+
+  <UO_Feat_FastTraderStockGen>Pre-indexed trader caravan &amp; orbital ship stock generation</UO_Feat_FastTraderStockGen>
+  <UO_Feat_FastTraderStockGen_Short>Pre-indexes eligible ThingDefs and PawnKindDefs for StockGenerator_Category, Tag, MiscItems/MarketValue, and Animals.</UO_Feat_FastTraderStockGen_Short>
+  <UO_Feat_FastTraderStockGen_Tip>When a trader caravan or orbital trade ship fires, vanilla StockGenerators linearly re-scan thousands of ThingDefs and DescendantThingDefs inside every loop iteration—causing massive event-firing lag spikes on modded setups.
+
+Builds cached eligible item/animal pools with O(log N) binary-search weighted sampling for Category, Tag, MiscItems (including MarketValue), and Animals generators while honoring dynamic biome/temperature checks.
+
+Lossless: Exact trader inventories and weights.</UO_Feat_FastTraderStockGen_Tip>
+
+  <!-- Tab 5: Media, Graphics &amp; Readouts -->
+  <UO_Sec_MediaUI>Sounds, Graphics, Overlays, Fleck Systems &amp; Minor UI Readouts</UO_Sec_MediaUI>
+
+  <UO_Feat_FastSoundEngine>Fast sound engine &amp; audio sample updates</UO_Feat_FastSoundEngine>
+  <UO_Feat_FastSoundEngine_Short>Eliminates LINQ allocations in one-shot voice management, speeds up sustainer/sample updates, caches IsAmbient, and avoids OncePerSample parameter scans.</UO_Feat_FastSoundEngine_Short>
+  <UO_Feat_FastSoundEngine_Tip>Five independent sub-patches covering RimWorld's sound system:
+• SampleOneShotManager: Zero-allocation voice limits and O(N) sample compaction.
+• SustainerManager &amp; SubSustainer: Fast empty/single-sustainer scope updates and cached Time.realtimeSinceStartup.
+• Sample: Caches IsAmbient per SoundDef and skips per-frame parameter loops when all mappings are OncePerSample.
+• MusicManagerPlay: Fast exit on empty music maps plus same-tick/camera fade memoization.
+
+Lossless: Identical audio playback, volume curves, and voice limiting.</UO_Feat_FastSoundEngine_Tip>
+
+  <UO_Feat_FastOverlayAndFleck>Fast overlays, flecks, sky &amp; CellBool mesh drawer</UO_Feat_FastOverlayAndFleck>
+  <UO_Feat_FastOverlayAndFleck_Short>Frustum-culls map overlays to the camera view, fast-skips empty Fleck systems and same-tick SkyManager updates, and accelerates CellBoolDrawer mesh generation.</UO_Feat_FastOverlayAndFleck_Short>
+  <UO_Feat_FastOverlayAndFleck_Tip>Four independent graphics/render optimizations (zero overlap with WOWGAG GppFleck):
+• OverlayDrawer: Skips empty frames and culls off-screen map overlays against a generously padded CurrentViewRect.
+• FleckSystemBase (Static / Thrown / Splash): Skips Update, Tick, and ForceDraw def loops when active fleck lists are empty.
+• SkyManager: Deduplicates redundant same-tick SkyManagerUpdate shader/color recomputation.
+• CellBoolDrawer: Sweeps rows sequentially to eliminate per-cell index multiplications during overlay mesh rebuilds.
+
+Lossless: Identical visuals, flecks, weather lighting, and overlay meshes.</UO_Feat_FastOverlayAndFleck_Tip>
+
+  <UO_Feat_FastMinorUIReadouts>Fast HUD readouts, hotkey tips &amp; empty drawers</UO_Feat_FastMinorUIReadouts>
+  <UO_Feat_FastMinorUIReadouts_Short>Caches DateReadout, realtime clock, TimeControls/PlaySettings hotkey strings, throttles temp/mouseover inspection, and skips empty HUD drawers.</UO_Feat_FastMinorUIReadouts_Short>
+  <UO_Feat_FastMinorUIReadouts_Tip>Optimizes small per-frame GUI readouts and toolbar controls (coexists cleanly with WOWGAG):
+• DateReadout &amp; DoRealtimeClock: Caches clock text, date calculations, and layout width until time or language changes.
+• TemperatureString &amp; MouseoverReadout: Refreshes same-cell readouts per configurable tick interval (instant on cursor move).
+• TimeControls &amp; PlaySettings: Caches translated toolbar descriptions and hotkey strings cleanly.
+• Messages, LetterStack &amp; GameConditionManager: O(1) skips when empty.
+
+Lossless when refresh interval is set to 1 tick.</UO_Feat_FastMinorUIReadouts_Tip>
+  <UO_Set_MinorReadoutRefreshTicks>Hover readout refresh interval: every {0} ticks (instant on mouse move)</UO_Set_MinorReadoutRefreshTicks>
+
+  <!-- Tab 5: Status & Compat -->
+  <UO_Sec_Compat>Runtime Status, Compatibility Audit &amp; Testing / Debug Logging</UO_Sec_Compat>
+  <UO_Compat_DebugLog>Enable debug logging for testing &amp; troubleshooting</UO_Compat_DebugLog>
+  <UO_Compat_DebugLog_Tip>Enables detailed diagnostics in Player.log: startup patch attachment, compatibility audit report, live settings toggles, cache resets, detailed error traces, and periodic telemetry. Zero overhead when off.</UO_Compat_DebugLog_Tip>
+  <UO_Compat_DebugTelemetry>Log periodic TPS &amp; optimization delta telemetry</UO_Compat_DebugTelemetry>
+  <UO_Compat_DebugTelemetry_Tip>Logs measured TPS, average tick time, and per-module skip/hit deltas to Player.log at the interval below for A/B performance testing.</UO_Compat_DebugTelemetry_Tip>
+  <UO_Compat_DebugInterval>Telemetry log interval: {0} seconds</UO_Compat_DebugInterval>
+  <UO_Compat_DebugVerboseErrors>Include full stack traces and tick context on runtime errors</UO_Compat_DebugVerboseErrors>
+  <UO_Compat_DebugVerboseErrors_Tip>Logs complete un-truncated exception stack traces and tick numbers to Player.log whenever a circuit breaker trips.</UO_Compat_DebugVerboseErrors_Tip>
+  <UO_Compat_CircuitBreaker>Automatic runtime circuit breaker (recommended)</UO_Compat_CircuitBreaker>
+  <UO_Compat_CircuitBreaker_Tip>If an optimization ever encounters an unexpected exception at runtime, disables that feature immediately and falls back to vanilla without spamming errors.</UO_Compat_CircuitBreaker_Tip>
+  <UO_Compat_ResetCounters>Reset Counters</UO_Compat_ResetCounters>
+  <UO_Compat_CopyReport>Copy Compat Report</UO_Compat_CopyReport>
+  <UO_Compat_DumpDebugLog>Dump Debug Log</UO_Compat_DumpDebugLog>
+  <UO_Compat_RerunAudit>Re-run Compat Audit</UO_Compat_RerunAudit>
+  <UO_Compat_CopiedMsg>Compatibility report copied to clipboard.</UO_Compat_CopiedMsg>
+  <UO_Compat_DumpedMsg>Full debug &amp; diagnostic snapshot written to Player.log.</UO_Compat_DumpedMsg>
+  <UO_Compat_AuditedMsg>Compatibility audit refreshed.</UO_Compat_AuditedMsg>
+  <UO_Compat_ColFeature>Feature</UO_Compat_ColFeature>
+  <UO_Compat_ColStatus>Status</UO_Compat_ColStatus>
+  <UO_Compat_ColStats>Optimized / Hits</UO_Compat_ColStats>
+  <UO_Compat_ColNotes>Compatibility / Neighbors</UO_Compat_ColNotes>
+  <UO_Compat_None>No conflicts</UO_Compat_None>
+  <UO_Compat_Coexist>Coexists: {0}</UO_Compat_Coexist>
+
+</LanguageData>

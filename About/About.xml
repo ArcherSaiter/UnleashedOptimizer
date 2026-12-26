@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>UnleashedOptimizer</name>
+  <author>Unleashed</author>
+  <packageId>unleashed.optimizer</packageId>
+  <modVersion>1.7.0</modVersion>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <modDependencies>
+    <li>
+      <packageId>brrainz.harmony</packageId>
+      <displayName>Harmony</displayName>
+      <steamWorkshopUrl>steam://url/CommunityFilePage/2009463077</steamWorkshopUrl>
+      <downloadUrl>https://github.com/pardeike/HarmonyRimWorld/releases/latest</downloadUrl>
+    </li>
+  </modDependencies>
+  <loadAfter>
+    <li>brrainz.harmony</li>
+    <li>Ludeon.RimWorld</li>
+    <li>Ludeon.RimWorld.Royalty</li>
+    <li>Ludeon.RimWorld.Ideology</li>
+    <li>Ludeon.RimWorld.Biotech</li>
+    <li>Ludeon.RimWorld.Anomaly</li>
+    <li>Ludeon.RimWorld.Odyssey</li>
+    <li>wowgag.guiperformancepatch</li>
+    <li>axeno7.performanceplus</li>
+    <li>Arkymn.PerformanceEsmolas</li>
+    <li>vr.missilegirl</li>
+  </loadAfter>
+  <description>High-impact, compatibility-first TPS optimizations for RimWorld 1.7 targeting untouched per-tick, world, sleep, spawn-spike, plant, sound, graphics, UI readout, and thing-comp hotspots across 56 modules: pre-indexed StatWorker and StatOffsetFromGear evaluation, tiered event-driven stat caching, O(1) body-part and capacity calculations, active-only hediff/interval and Biotech gene tick/interval dispatching, Pawn.Suspended and AbilityTick/StatusEffecters hotspot elimination, fast LayDown sleeping and BedNoLongerUsable caching, idle rope/undraft/surroundings/inspiration/date/voluntary-lord skips, fast pawn generation (backstory/weapon/apparel/trait/relation caches) and trader stock generation indexing, active-only MapComponent/WorldComponent/Scenario and SingleTick manager skipping, batched infection pathway ticks, idle social/mental/apparel/psychic/guest/royalty/ideo/finalize-tick skipping, single-pass memory thought intervals, O(1) hediff/gene/ideo/relation/faction/memory/work-tag/skill/planet/filter/room-danger/room-size/need lookups, region haulSources and fused store-cell scans, non-slot storage indexing, mod-compatible food optimality memoization, apparel pre-filter/dedup, peaceful hostility short-circuits, single-pass opinion and fast beauty calculations, pawn-partitioned reachability cache, quest/tale tick indexing, 3-tier WorldObjects/WorldPawns/Faction ticks, O(1) colony building/list indexing, active-only GameComponent dispatch, resource counter coalescing, fast sound engine, frustum-culled overlays &amp; empty fleck skips, cached HUD readouts &amp; hotkey tips, passive ThingComp caches, safe frozen-rottable/climate tick throttling, aggressive wild-plant batching &amp; single-pass plant growth, and throttled wild-plant spawner &amp; plant shader/print optimizations—plus optional runtime debug &amp; telemetry logging for testing and troubleshooting.
+
+Designed to coexist cleanly with WOWGAG's Performance Patch (including Parallel Pawn Ticking, GppWorldIdle, GppReqApparel, GppNameIndex), Combat Extended, Vanilla Expanded Framework/Skills, Alpha Genes, Telecore, JobsLimitTweak, Axen's Performance Enhancements, Performance Esmolas, Missile Girl, and Dubs Performance Analyzer while preserving all over-time updates and game logic. Automatically detects conflicting Harmony patches at startup and steps aside per-feature or per-sub-patch if needed.</description>
+</ModMetaData>
