@@ -121,7 +121,7 @@ internal static class DebugLogger
     {
         var sb = new StringBuilder(2048);
         sb.AppendLine("=== UnleashedOptimizer Full Debug & Diagnostic Snapshot ===");
-        sb.AppendLine($"Version: 1.7.0 | RimWorld: {VersionControl.CurrentVersionStringWithRev} | Features: {FeatureRegistry.Count}");
+        sb.AppendLine($"Version: 1.7.1 | RimWorld: {VersionControl.CurrentVersionStringWithRev} | Features: {FeatureRegistry.Count}");
 
         if (Current.Game != null && Find.TickManager != null)
         {

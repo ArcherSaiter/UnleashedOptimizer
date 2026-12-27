@@ -13,13 +13,36 @@ namespace UnleashedOptimizer.Optimizations.ColonyAI;
 
 internal static class FastHaulStorageIndexOpt
 {
+    private delegate void StoreCellWorkerDelegate(
+        Thing t,
+        Pawn? carrier,
+        Map map,
+        Faction? faction,
+        ISlotGroup slotGroup,
+        bool needAccurateResult,
+        ref IntVec3 closestSlot,
+        ref float closestDistSquared,
+        ref StoragePriority foundPriority);
+
+    private sealed class DefStoragePlan
+    {
+        public StoragePriority MaxSlotPriority;
+        public SlotGroup[] MatchingSlotGroups = Array.Empty<SlotGroup>();
+    }
+
     private sealed class ManagerSnapshot
     {
         public int DestVer;
         public int GroupVer;
         public int PrioGen;
-        public StoragePriority MaxAnyPriority;
+        public int SettingsGen;
+        public bool ForeignAllowedToAccept;
+        public StoragePriority MaxNonSlotPriority;
+        public StoragePriority MaxNonGraveNonSlotPriority;
         public IHaulDestination[] NonSlotGroupDests = Array.Empty<IHaulDestination>();
+        public SlotGroup[] AllGroups = Array.Empty<SlotGroup>();
+        public readonly object DefPlanLock = new();
+        public DefStoragePlan?[] DefPlans = Array.Empty<DefStoragePlan?>();
     }
 
     private sealed class Holder
@@ -34,8 +57,14 @@ internal static class FastHaulStorageIndexOpt
     private static AccessTools.FieldRef<List<IHaulDestination>, int>? destListVerRef;
     private static AccessTools.FieldRef<List<SlotGroup>, int>? groupListVerRef;
     private static AccessTools.FieldRef<ListerHaulables, Map>? listerMapRef;
+    private static AccessTools.FieldRef<ThingFilter, HashSet<ThingDef>>? allowedDefsRef;
+    private static AccessTools.FieldRef<ThingFilter, bool>? onlySpecialRef;
+    private static StoreCellWorkerDelegate? storeCellWorkerFn;
 
+    private static MethodInfo? mAllowedToAcceptThing;
+    private static volatile bool foreignAllowedToAccept;
     private static int priorityGen = 1;
+    private static int settingsGen = 1;
 
     public static void Install(Harmony harmony)
     {
@@ -49,6 +78,33 @@ internal static class FastHaulStorageIndexOpt
             ?? throw new InvalidOperationException("List<SlotGroup>._version not found.");
         listerMapRef = ReflectionUtil.TryFieldRef<ListerHaulables, Map>("map")
             ?? throw new InvalidOperationException("ListerHaulables.map not found.");
+        allowedDefsRef = ReflectionUtil.TryFieldRef<ThingFilter, HashSet<ThingDef>>("allowedDefs")
+            ?? throw new InvalidOperationException("ThingFilter.allowedDefs not found.");
+        onlySpecialRef = ReflectionUtil.TryFieldRef<ThingFilter, bool>("onlySpecialFilters")
+            ?? throw new InvalidOperationException("ThingFilter.onlySpecialFilters not found.");
+
+        MethodInfo? mWorker = AccessTools.DeclaredMethod(
+            typeof(StoreUtility),
+            "TryFindBestBetterStoreCellForWorker",
+            new[]
+            {
+                typeof(Thing),
+                typeof(Pawn),
+                typeof(Map),
+                typeof(Faction),
+                typeof(ISlotGroup),
+                typeof(bool),
+                typeof(IntVec3).MakeByRefType(),
+                typeof(float).MakeByRefType(),
+                typeof(StoragePriority).MakeByRefType()
+            });
+        if (mWorker != null)
+        {
+            storeCellWorkerFn = (StoreCellWorkerDelegate)mWorker.CreateDelegate(typeof(StoreCellWorkerDelegate));
+        }
+
+        mAllowedToAcceptThing = AccessTools.DeclaredMethod(typeof(StorageSettings), nameof(StorageSettings.AllowedToAccept), new[] { typeof(Thing) });
+        RefreshCompat();
 
         string baseId = FeatureRegistry.Get(FeatureId.FastHaulStorageIndex).SubId;
 
@@ -57,6 +113,16 @@ internal static class FastHaulStorageIndexOpt
         {
             harmony.Patch(prioNotify, postfix: new HarmonyMethod(typeof(FastHaulStorageIndexOpt), nameof(OnPriorityChanged)));
         }
+
+        MethodInfo? setPriority = AccessTools.PropertySetter(typeof(StorageSettings), nameof(StorageSettings.Priority));
+        if (setPriority != null)
+        {
+            harmony.Patch(setPriority, postfix: new HarmonyMethod(typeof(FastHaulStorageIndexOpt), nameof(OnPriorityChanged)));
+        }
+
+        PatchSettingsPostfix(harmony, AccessTools.DeclaredMethod(typeof(StorageSettings), "TryNotifyChanged"));
+        PatchSettingsPostfix(harmony, AccessTools.DeclaredMethod(typeof(StorageSettings), nameof(StorageSettings.SetFromPreset), new[] { typeof(StorageSettingsPreset) }));
+        PatchSettingsPostfix(harmony, AccessTools.DeclaredMethod(typeof(StorageSettings), nameof(StorageSettings.CopyFrom), new[] { typeof(StorageSettings) }));
 
         // Sub-patch A: Pre-indexed non-slot-group storage list
         MethodInfo? nonSlot = AccessTools.DeclaredMethod(
@@ -80,7 +146,7 @@ internal static class FastHaulStorageIndexOpt
             CompatManager.RegisterGuard(FeatureId.FastHaulStorageIndex, nonSlot, GuardMode.StepAsideOnConflict, subHarmony: hNonSlot);
         }
 
-        // Sub-patch B: O(1) max-priority check in IsInValidBestStorage
+        // Sub-patch B: Def-indexed max-priority check in IsInValidBestStorage
         MethodInfo? bestStorage = AccessTools.DeclaredMethod(typeof(StoreUtility), nameof(StoreUtility.IsInValidBestStorage), new[] { typeof(Thing) });
         if (bestStorage != null)
         {
@@ -98,12 +164,59 @@ internal static class FastHaulStorageIndexOpt
             CompatManager.RegisterGuard(FeatureId.FastHaulStorageIndex, shouldHaul, GuardMode.StepAsideOnConflict, subHarmony: hHaul);
         }
 
-        GameLifecycleHooks.OnSessionReset += () => Interlocked.Increment(ref priorityGen);
+        // Sub-patch D: Def-filtered SlotGroup iteration in TryFindBestBetterStoreCellFor
+        MethodInfo? bestCell = AccessTools.DeclaredMethod(
+            typeof(StoreUtility),
+            nameof(StoreUtility.TryFindBestBetterStoreCellFor),
+            new[]
+            {
+                typeof(Thing),
+                typeof(Pawn),
+                typeof(Map),
+                typeof(StoragePriority),
+                typeof(Faction),
+                typeof(IntVec3).MakeByRefType(),
+                typeof(bool)
+            });
+        if (bestCell != null && storeCellWorkerFn != null)
+        {
+            var hCell = new Harmony(baseId + ".storecell");
+            hCell.Patch(bestCell, prefix: new HarmonyMethod(typeof(FastHaulStorageIndexOpt), nameof(TryFindBestBetterStoreCellForPrefix)));
+            CompatManager.RegisterGuard(FeatureId.FastHaulStorageIndex, bestCell, GuardMode.StepAsideOnConflict, subHarmony: hCell);
+        }
+
+        CompatManager.OnAuditCompleted += OnSessionOrAuditReset;
+        GameLifecycleHooks.OnSessionReset += OnSessionOrAuditReset;
+    }
+
+    private static void PatchSettingsPostfix(Harmony h, MethodInfo? m)
+    {
+        if (m != null)
+        {
+            h.Patch(m, postfix: new HarmonyMethod(typeof(FastHaulStorageIndexOpt), nameof(OnSettingsChanged)));
+        }
+    }
+
+    private static void RefreshCompat()
+    {
+        foreignAllowedToAccept = ReflectionUtil.HasForeignPatch(mAllowedToAcceptThing);
+    }
+
+    private static void OnSessionOrAuditReset()
+    {
+        RefreshCompat();
+        Interlocked.Increment(ref priorityGen);
+        Interlocked.Increment(ref settingsGen);
     }
 
     private static void OnPriorityChanged()
     {
         Interlocked.Increment(ref priorityGen);
+    }
+
+    private static void OnSettingsChanged()
+    {
+        Interlocked.Increment(ref settingsGen);
     }
 
     private static ManagerSnapshot GetSnapshot(HaulDestinationManager hdm)
@@ -113,45 +226,153 @@ internal static class FastHaulStorageIndexOpt
         int dv = destListVerRef!(dests);
         int gv = groupListVerRef!(groups);
         int pg = Volatile.Read(ref priorityGen);
+        int sg = Volatile.Read(ref settingsGen);
+        bool foreignAcc = foreignAllowedToAccept;
 
         Holder holder = Snapshots.GetOrCreateValue(hdm);
         ManagerSnapshot? snap = Volatile.Read(ref holder.Current);
-        if (snap != null && snap.DestVer == dv && snap.GroupVer == gv && snap.PrioGen == pg)
+        if (snap != null
+            && snap.DestVer == dv
+            && snap.GroupVer == gv
+            && snap.PrioGen == pg
+            && snap.SettingsGen == sg
+            && snap.ForeignAllowedToAccept == foreignAcc)
         {
             return snap;
         }
 
         List<IHaulDestination>? nonSlots = null;
-        StoragePriority maxPrio = StoragePriority.Unstored;
+        StoragePriority maxNonSlotPrio = StoragePriority.Unstored;
+        StoragePriority maxNonGravePrio = StoragePriority.Unstored;
 
         for (int i = 0; i < dests.Count; i++)
         {
             IHaulDestination d = dests[i];
-            if (d == null)
+            if (d == null || d is ISlotGroupParent)
             {
                 continue;
             }
             StoragePriority p = d.GetStoreSettings().Priority;
-            if ((int)p > (int)maxPrio)
+            if ((int)p > (int)maxNonSlotPrio)
             {
-                maxPrio = p;
+                maxNonSlotPrio = p;
             }
-            if (!(d is ISlotGroupParent))
+            if (!(d is Building_Grave) && (int)p > (int)maxNonGravePrio)
             {
-                (nonSlots ??= new List<IHaulDestination>(8)).Add(d);
+                maxNonGravePrio = p;
             }
+            (nonSlots ??= new List<IHaulDestination>(8)).Add(d);
         }
 
+        int planCap = Math.Max(DefDatabase<ThingDef>.DefCount + 64, 512);
         var built = new ManagerSnapshot
         {
             DestVer = dv,
             GroupVer = gv,
             PrioGen = pg,
-            MaxAnyPriority = maxPrio,
-            NonSlotGroupDests = nonSlots != null ? nonSlots.ToArray() : Array.Empty<IHaulDestination>()
+            SettingsGen = sg,
+            ForeignAllowedToAccept = foreignAcc,
+            MaxNonSlotPriority = maxNonSlotPrio,
+            MaxNonGraveNonSlotPriority = maxNonGravePrio,
+            NonSlotGroupDests = nonSlots != null ? nonSlots.ToArray() : Array.Empty<IHaulDestination>(),
+            AllGroups = groups.Count > 0 ? groups.ToArray() : Array.Empty<SlotGroup>(),
+            DefPlans = new DefStoragePlan?[planCap]
         };
         Volatile.Write(ref holder.Current, built);
         return built;
+    }
+
+    private static bool CanSettingsAcceptDef(StorageSettings? settings, ThingDef def, bool foreignAcc)
+    {
+        if (foreignAcc)
+        {
+            return true;
+        }
+
+        StorageSettings? cur = settings;
+        for (int depth = 0; cur != null && depth < 8; depth++)
+        {
+            ThingFilter? filter = cur.filter;
+            if (filter == null)
+            {
+                return false;
+            }
+            if (filter.GetType() == typeof(ThingFilter)
+                && !onlySpecialRef!(filter)
+                && !allowedDefsRef!(filter).Contains(def))
+            {
+                return false;
+            }
+            IStoreSettingsParent? owner = cur.owner;
+            cur = owner?.GetParentStoreSettings();
+        }
+        return true;
+    }
+
+    private static DefStoragePlan GetDefPlan(ManagerSnapshot snap, ThingDef def)
+    {
+        ushort idx = def.index;
+        DefStoragePlan?[] arr = Volatile.Read(ref snap.DefPlans);
+        if (idx < arr.Length)
+        {
+            DefStoragePlan? cached = Volatile.Read(ref arr[idx]);
+            if (cached != null)
+            {
+                return cached;
+            }
+        }
+
+        lock (snap.DefPlanLock)
+        {
+            arr = snap.DefPlans;
+            if (idx >= arr.Length)
+            {
+                int newSize = Math.Max(idx + 64, arr.Length * 2);
+                var resized = new DefStoragePlan?[newSize];
+                Array.Copy(arr, resized, arr.Length);
+                Volatile.Write(ref snap.DefPlans, resized);
+                arr = resized;
+            }
+
+            DefStoragePlan? existing = arr[idx];
+            if (existing != null)
+            {
+                return existing;
+            }
+
+            SlotGroup[] groups = snap.AllGroups;
+            StoragePriority maxSlotPrio = StoragePriority.Unstored;
+            List<SlotGroup>? matching = null;
+            bool foreignAcc = snap.ForeignAllowedToAccept;
+
+            for (int i = 0; i < groups.Length; i++)
+            {
+                SlotGroup sg = groups[i];
+                if (sg == null)
+                {
+                    continue;
+                }
+                StorageSettings settings = sg.Settings;
+                if (!CanSettingsAcceptDef(settings, def, foreignAcc))
+                {
+                    continue;
+                }
+                StoragePriority p = settings.Priority;
+                if ((int)p > (int)maxSlotPrio)
+                {
+                    maxSlotPrio = p;
+                }
+                (matching ??= new List<SlotGroup>(8)).Add(sg);
+            }
+
+            var created = new DefStoragePlan
+            {
+                MaxSlotPriority = maxSlotPrio,
+                MatchingSlotGroups = matching != null ? matching.ToArray() : Array.Empty<SlotGroup>()
+            };
+            Volatile.Write(ref arr[idx], created);
+            return created;
+        }
     }
 
     private static bool NonSlotStoragePrefix(
@@ -178,8 +399,18 @@ internal static class FastHaulStorageIndexOpt
                 return true;
             }
 
-            IHaulDestination[] list = GetSnapshot(map.haulDestinationManager).NonSlotGroupDests;
+            ManagerSnapshot snap = GetSnapshot(map.haulDestinationManager);
+            IHaulDestination[] list = snap.NonSlotGroupDests;
             if (list.Length == 0)
+            {
+                CompatManager.RecordSkip(FeatureId.FastHaulStorageIndex);
+                __result = false;
+                return false;
+            }
+
+            StoragePriority maxNs = t.CanBeBuried() ? snap.MaxNonSlotPriority : snap.MaxNonGraveNonSlotPriority;
+            if ((acceptSamePriority && (int)maxNs < (int)currentPriority)
+                || (!acceptSamePriority && (int)maxNs <= (int)currentPriority))
             {
                 CompatManager.RecordSkip(FeatureId.FastHaulStorageIndex);
                 __result = false;
@@ -193,14 +424,14 @@ internal static class FastHaulStorageIndexOpt
             for (int i = 0; i < list.Length; i++)
             {
                 IHaulDestination dest = list[i];
-                if ((dest is Building_Grave && !t.CanBeBuried()) || !dest.HaulDestinationEnabled)
-                {
-                    continue;
-                }
                 StoragePriority p = dest.GetStoreSettings().Priority;
                 if ((int)p < (int)bestPrio
                     || (acceptSamePriority && (int)p < (int)currentPriority)
                     || (!acceptSamePriority && (int)p <= (int)currentPriority))
+                {
+                    break;
+                }
+                if ((dest is Building_Grave && !t.CanBeBuried()) || !dest.HaulDestinationEnabled)
                 {
                     continue;
                 }
@@ -303,8 +534,12 @@ internal static class FastHaulStorageIndexOpt
             }
 
             StoragePriority curPrio = cur.GetStoreSettings().Priority;
-            StoragePriority maxPrio = GetSnapshot(mapHeld.haulDestinationManager).MaxAnyPriority;
-            if ((int)curPrio >= (int)maxPrio)
+            ManagerSnapshot snap = GetSnapshot(mapHeld.haulDestinationManager);
+            Thing inner = t is MinifiedThing mt ? mt.InnerThing : t;
+            DefStoragePlan defPlan = GetDefPlan(snap, inner.def);
+            StoragePriority maxNs = t.CanBeBuried() ? snap.MaxNonSlotPriority : snap.MaxNonGraveNonSlotPriority;
+
+            if ((int)curPrio >= (int)defPlan.MaxSlotPriority && (int)curPrio >= (int)maxNs)
             {
                 CompatManager.RecordSkip(FeatureId.FastHaulStorageIndex);
                 __result = true;
@@ -312,6 +547,70 @@ internal static class FastHaulStorageIndexOpt
             }
 
             return true;
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastHaulStorageIndex, ex);
+            return true;
+        }
+    }
+
+    private static bool TryFindBestBetterStoreCellForPrefix(
+        Thing t,
+        Pawn? carrier,
+        Map map,
+        StoragePriority currentPriority,
+        Faction? faction,
+        out IntVec3 foundCell,
+        bool needAccurateResult,
+        ref bool __result)
+    {
+        foundCell = IntVec3.Invalid;
+        if (!CompatManager.IsActive(FeatureId.FastHaulStorageIndex))
+        {
+            return true;
+        }
+
+        try
+        {
+            if (map?.haulDestinationManager == null)
+            {
+                return true;
+            }
+
+            ManagerSnapshot snap = GetSnapshot(map.haulDestinationManager);
+            Thing inner = t is MinifiedThing mt ? mt.InnerThing : t;
+            DefStoragePlan defPlan = GetDefPlan(snap, inner.def);
+            SlotGroup[] matching = defPlan.MatchingSlotGroups;
+            if (matching.Length == 0 || (int)defPlan.MaxSlotPriority <= (int)currentPriority)
+            {
+                CompatManager.RecordSkip(FeatureId.FastHaulStorageIndex);
+                __result = false;
+                return false;
+            }
+
+            StoragePriority foundPriority = currentPriority;
+            float closestDistSquared = 2.1474836E+09f;
+            IntVec3 closestSlot = IntVec3.Invalid;
+
+            for (int i = 0; i < matching.Length; i++)
+            {
+                SlotGroup sg = matching[i];
+                StoragePriority priority = sg.Settings.Priority;
+                if ((int)priority < (int)foundPriority || (int)priority <= (int)currentPriority)
+                {
+                    break;
+                }
+                if ((!(sg.parent is Thing thing) || thing.Faction == faction) && sg.parent.HaulDestinationEnabled)
+                {
+                    storeCellWorkerFn!(t, carrier, map, faction, sg, needAccurateResult, ref closestSlot, ref closestDistSquared, ref foundPriority);
+                }
+            }
+
+            foundCell = closestSlot;
+            __result = closestSlot.IsValid;
+            CompatManager.RecordHit(FeatureId.FastHaulStorageIndex);
+            return false;
         }
         catch (Exception ex)
         {

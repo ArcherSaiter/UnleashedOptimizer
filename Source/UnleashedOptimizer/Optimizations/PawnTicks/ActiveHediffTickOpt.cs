@@ -318,8 +318,9 @@ internal static class ActiveHediffTickOpt
 
             Pawn pawn = pawnRef!(__instance);
             int dirtyGen = Volatile.Read(ref state.DirtyGen);
-            bool needPassiveSweep = dirtyGen != Volatile.Read(ref state.LastCleanSweepGen)
-                || ((GenTicks.TicksGame + pawn.thingIDNumber) & 15) == 0;
+            bool needPassiveSweep = plan.Passive.Length > 0
+                && (dirtyGen != Volatile.Read(ref state.LastCleanSweepGen)
+                    || ((GenTicks.TicksGame + pawn.thingIDNumber) & 63) == 0);
 
             Hediff[] active = plan.ActiveTick;
             Hediff[] dynRemove = plan.DynamicRemove;

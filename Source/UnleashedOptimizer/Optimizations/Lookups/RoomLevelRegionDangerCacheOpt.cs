@@ -38,6 +38,28 @@ internal static class RoomLevelRegionDangerCacheOpt
 
     private static ConditionalWeakTable<Room, RoomDangerCache> RoomCaches = new();
     private static ConditionalWeakTable<Pawn, PawnSafeRangeSlot> PawnSafeRanges = new();
+    private static int sessionGen = 1;
+
+    [ThreadStatic]
+    private static Room? tlRoom;
+
+    [ThreadStatic]
+    private static int tlPawnId;
+
+    [ThreadStatic]
+    private static int tlTick;
+
+    [ThreadStatic]
+    private static int tlTempBits;
+
+    [ThreadStatic]
+    private static bool tlVacHot;
+
+    [ThreadStatic]
+    private static Danger tlDanger;
+
+    [ThreadStatic]
+    private static int tlSessionGen;
 
     public static void Install(Harmony harmony)
     {
@@ -52,6 +74,7 @@ internal static class RoomLevelRegionDangerCacheOpt
         {
             RoomCaches = new ConditionalWeakTable<Room, RoomDangerCache>();
             PawnSafeRanges = new ConditionalWeakTable<Pawn, PawnSafeRangeSlot>();
+            Interlocked.Increment(ref sessionGen);
         };
 
         CompatManager.RegisterGuard(FeatureId.RoomLevelRegionDangerCache, dangerFor, GuardMode.StepAsideOnConflict);
@@ -116,6 +139,19 @@ internal static class RoomLevelRegionDangerCacheOpt
             int tempBits = BitConverter.SingleToInt32Bits(temp);
             bool vacHot = room.Vacuum > 0.5f;
             int pawnId = p.thingIDNumber;
+            int curSess = Volatile.Read(ref sessionGen);
+
+            if (tlSessionGen == curSess
+                && tlPawnId == pawnId
+                && tlTick == now
+                && tlTempBits == tempBits
+                && tlVacHot == vacHot
+                && ReferenceEquals(tlRoom, room))
+            {
+                CompatManager.RecordHit(FeatureId.RoomLevelRegionDangerCache);
+                __result = tlDanger;
+                return false;
+            }
 
             RoomDangerCache rc = RoomCaches.GetOrCreateValue(room);
             ref RoomSlot slot = ref rc.Slots[pawnId & RoomSlotMask];
@@ -135,6 +171,13 @@ internal static class RoomLevelRegionDangerCacheOpt
                     && cTemp == tempBits
                     && cVac == vacHot)
                 {
+                    tlSessionGen = curSess;
+                    tlRoom = room;
+                    tlPawnId = pawnId;
+                    tlTick = now;
+                    tlTempBits = tempBits;
+                    tlVacHot = vacHot;
+                    tlDanger = cDanger;
                     CompatManager.RecordHit(FeatureId.RoomLevelRegionDangerCache);
                     __result = cDanger;
                     return false;
@@ -165,6 +208,14 @@ internal static class RoomLevelRegionDangerCacheOpt
             {
                 Interlocked.Decrement(ref slot.Seq);
             }
+
+            tlSessionGen = curSess;
+            tlRoom = room;
+            tlPawnId = pawnId;
+            tlTick = now;
+            tlTempBits = tempBits;
+            tlVacHot = vacHot;
+            tlDanger = danger;
 
             CompatManager.RecordSkip(FeatureId.RoomLevelRegionDangerCache);
             __result = danger;

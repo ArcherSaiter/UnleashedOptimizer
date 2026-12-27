@@ -21,6 +21,10 @@ internal static class FastLayDownAndSleepOpt
         public Faction? BedFaction;
         public Faction? ActorFaction;
         public GuestStatus? GuestStatus;
+        public bool WasInBed;
+        public bool Forbidden;
+        public bool HasFreeSlot;
+        public int OwnerCount;
         public bool Medical;
         public bool ForPrisoners;
         public bool ForSlaves;
@@ -361,11 +365,20 @@ internal static class FastLayDownAndSleepOpt
             }
 
             int now = GenTicks.TicksGame;
+            bool inBed = actor.CurrentBed() == bed;
+            int ownerCount = bed.OwnersForReading?.Count ?? 0;
+            bool forbidden = actor.IsColonist && !bed.ForPrisoners && bed.IsForbidden(actor);
+            bool hasFreeSlot = bed.AnyUnoccupiedSleepingSlot;
+
             BedUsableCache c = BedCache.GetOrCreateValue(actor);
             if (now < c.ExpireTick
                 && ReferenceEquals(c.Bed, bed)
                 && ReferenceEquals(c.Map, map)
-                && actor.Position == c.Pos
+                && (actor.Position == c.Pos || (!inBed && !c.WasInBed && !bed.OccupiedRect().Contains(actor.Position)))
+                && inBed == c.WasInBed
+                && hasFreeSlot == c.HasFreeSlot
+                && ownerCount == c.OwnerCount
+                && forbidden == c.Forbidden
                 && !bed.IsBurning()
                 && bed.Medical == c.Medical
                 && bed.ForPrisoners == c.ForPrisoners
@@ -397,12 +410,16 @@ internal static class FastLayDownAndSleepOpt
                 c.BedFaction = bed.Faction;
                 c.ActorFaction = actor.Faction;
                 c.GuestStatus = actor.GuestStatus;
+                c.WasInBed = inBed;
+                c.HasFreeSlot = hasFreeSlot;
+                c.Forbidden = forbidden;
+                c.OwnerCount = ownerCount;
                 c.Medical = bed.Medical;
                 c.ForPrisoners = bed.ForPrisoners;
                 c.ForSlaves = bed.ForSlaves;
                 c.HumanlikeBed = bed.def.building.bed_humanlike;
                 c.ForcePrisoner = forcePrisoner;
-                c.ExpireTick = now + 15;
+                c.ExpireTick = now + (bed.Medical ? 15 : 45);
             }
 
             CompatManager.RecordHit(FeatureId.FastLayDownAndSleep);

@@ -14,16 +14,6 @@ namespace UnleashedOptimizer.Optimizations.Lookups;
 
 internal static class FastThingFilterAllowsOpt
 {
-    private const int FastDefSlotCount = 8;
-    private const int FastDefSlotMask = FastDefSlotCount - 1;
-
-    private struct DefFilterSlot
-    {
-        public int Seq;
-        public int DefIndex;
-        public SpecialThingFilterDef[] Filters;
-    }
-
     private sealed class FilterPlan
     {
         public int DisallowedVer;
@@ -31,8 +21,7 @@ internal static class FastThingFilterAllowsOpt
         public bool OnlySpecial;
         public int Epoch;
         public SpecialThingFilterDef[] AllDisallowed = Array.Empty<SpecialThingFilterDef>();
-        public readonly DefFilterSlot[] Slots = new DefFilterSlot[FastDefSlotCount];
-        public readonly ConcurrentDictionary<ushort, SpecialThingFilterDef[]> ByDef = new();
+        public SpecialThingFilterDef[]?[] ByDefArr = Array.Empty<SpecialThingFilterDef[]?>();
     }
 
     private sealed class Holder
@@ -42,6 +31,12 @@ internal static class FastThingFilterAllowsOpt
 
     private static readonly ConditionalWeakTable<ThingFilter, Holder> FilterCaches = new();
     private static readonly object InitLock = new();
+
+    [ThreadStatic]
+    private static ThingFilter? tlLastFilter;
+
+    [ThreadStatic]
+    private static FilterPlan? tlLastPlan;
 
     private static ushort[]?[]? catAncestorsByDef;
     private static sbyte[]? qualityFlagByDef;
@@ -338,25 +333,47 @@ internal static class FastThingFilterAllowsOpt
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static SpecialThingFilterDef[] GetApplicableFilters(FilterPlan plan, ThingDef def)
     {
         ushort defIdx = def.index;
-        ref DefFilterSlot slot = ref plan.Slots[defIdx & FastDefSlotMask];
-
-        int s1 = Volatile.Read(ref slot.Seq);
-        if ((s1 & 1) == 0 && s1 != 0)
+        SpecialThingFilterDef[]?[] arr = Volatile.Read(ref plan.ByDefArr);
+        if (defIdx < arr.Length)
         {
-            int cIdx = slot.DefIndex;
-            SpecialThingFilterDef[] cFilters = slot.Filters;
-            Thread.MemoryBarrier();
-            if (Volatile.Read(ref slot.Seq) == s1 && cIdx == defIdx && cFilters != null)
+            SpecialThingFilterDef[]? cached = Volatile.Read(ref arr[defIdx]);
+            if (cached != null)
             {
-                return cFilters;
+                return cached;
             }
         }
 
-        SpecialThingFilterDef[] result = plan.ByDef.GetOrAdd(defIdx, _ =>
+        return GetOrComputeApplicableFilters(plan, def, defIdx);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static SpecialThingFilterDef[] GetOrComputeApplicableFilters(FilterPlan plan, ThingDef def, ushort defIdx)
+    {
+        lock (plan)
         {
+            SpecialThingFilterDef[]?[] arr = plan.ByDefArr;
+            if (defIdx >= arr.Length)
+            {
+                int newLen = Math.Max(DefDatabase<ThingDef>.DefCount + 64, defIdx + 64);
+                var resized = new SpecialThingFilterDef[]?[newLen];
+                if (arr.Length > 0)
+                {
+                    Array.Copy(arr, resized, arr.Length);
+                }
+                Volatile.Write(ref plan.ByDefArr, resized);
+                arr = resized;
+            }
+
+            SpecialThingFilterDef[]? existing = arr[defIdx];
+            if (existing != null)
+            {
+                return existing;
+            }
+
             SpecialThingFilterDef[] all = plan.AllDisallowed;
             bool onlySp = plan.OnlySpecial;
             List<SpecialThingFilterDef>? list = null;
@@ -368,23 +385,11 @@ internal static class FastThingFilterAllowsOpt
                     (list ??= new List<SpecialThingFilterDef>(4)).Add(sf);
                 }
             }
-            return list != null ? list.ToArray() : Array.Empty<SpecialThingFilterDef>();
-        });
 
-        int s0 = Interlocked.Increment(ref slot.Seq);
-        if ((s0 & 1) != 0)
-        {
-            slot.DefIndex = defIdx;
-            slot.Filters = result;
-            Thread.MemoryBarrier();
-            Volatile.Write(ref slot.Seq, s0 + 1);
+            SpecialThingFilterDef[] computed = list != null ? list.ToArray() : Array.Empty<SpecialThingFilterDef>();
+            Volatile.Write(ref arr[defIdx], computed);
+            return computed;
         }
-        else
-        {
-            Interlocked.Decrement(ref slot.Seq);
-        }
-
-        return result;
     }
 
     private static bool AllowsPrefix(ThingFilter __instance, Thing t, ref bool __result)
@@ -401,7 +406,10 @@ internal static class FastThingFilterAllowsOpt
                 return true;
             }
 
-            t = t.GetInnerIfMinified();
+            if (t is MinifiedThing mt)
+            {
+                t = mt.InnerThing;
+            }
             ThingDef def = t.def;
             bool onlySpecial = onlySpecialRef!(__instance);
             if (!onlySpecial && !allowedDefsRef!(__instance).Contains(def))
@@ -411,14 +419,18 @@ internal static class FastThingFilterAllowsOpt
                 return false;
             }
 
-            if (def.useHitPoints && __instance.CaresAboutHitPoints)
+            if (def.useHitPoints)
             {
-                float hp = GenMath.RoundedHundredth((float)t.HitPoints / (float)t.MaxHitPoints);
-                if (!allowedHpRef!(__instance).IncludesEpsilon(Mathf.Clamp01(hp)))
+                FloatRange hpRange = allowedHpRef!(__instance);
+                if (hpRange.min > 0f || hpRange.max < 1f)
                 {
-                    CompatManager.RecordSkip(FeatureId.FastThingFilterAllows);
-                    __result = false;
-                    return false;
+                    float hp = GenMath.RoundedHundredth((float)t.HitPoints / (float)t.MaxHitPoints);
+                    if (!hpRange.IncludesEpsilon(Mathf.Clamp01(hp)))
+                    {
+                        CompatManager.RecordSkip(FeatureId.FastThingFilterAllows);
+                        __result = false;
+                        return false;
+                    }
                 }
             }
 
@@ -448,23 +460,33 @@ internal static class FastThingFilterAllowsOpt
 
             int ver = sfListVerRef!(disallowed);
             int ep = Volatile.Read(ref classEpoch);
-            Holder holder = FilterCaches.GetOrCreateValue(__instance);
-            FilterPlan? plan = Volatile.Read(ref holder.Current);
+            FilterPlan? plan = ReferenceEquals(tlLastFilter, __instance) ? tlLastPlan : null;
             if (plan == null
                 || plan.DisallowedVer != ver
                 || plan.DisallowedCount != sfCount
                 || plan.OnlySpecial != onlySpecial
                 || plan.Epoch != ep)
             {
-                plan = new FilterPlan
+                Holder holder = FilterCaches.GetOrCreateValue(__instance);
+                plan = Volatile.Read(ref holder.Current);
+                if (plan == null
+                    || plan.DisallowedVer != ver
+                    || plan.DisallowedCount != sfCount
+                    || plan.OnlySpecial != onlySpecial
+                    || plan.Epoch != ep)
                 {
-                    DisallowedVer = ver,
-                    DisallowedCount = sfCount,
-                    OnlySpecial = onlySpecial,
-                    Epoch = ep,
-                    AllDisallowed = disallowed.ToArray()
-                };
-                Volatile.Write(ref holder.Current, plan);
+                    plan = new FilterPlan
+                    {
+                        DisallowedVer = ver,
+                        DisallowedCount = sfCount,
+                        OnlySpecial = onlySpecial,
+                        Epoch = ep,
+                        AllDisallowed = disallowed.ToArray()
+                    };
+                    Volatile.Write(ref holder.Current, plan);
+                }
+                tlLastFilter = __instance;
+                tlLastPlan = plan;
             }
 
             SpecialThingFilterDef[] applicable = GetApplicableFilters(plan, def);

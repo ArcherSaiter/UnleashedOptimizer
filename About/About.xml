@@ -3,7 +3,7 @@
   <name>UnleashedOptimizer</name>
   <author>Unleashed</author>
   <packageId>unleashed.optimizer</packageId>
-  <modVersion>1.7.0</modVersion>
+  <modVersion>1.7.1</modVersion>
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>

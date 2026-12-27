@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -38,13 +39,23 @@ public static class CompatManager
         public Harmony? SubHarmony;
     }
 
+    private sealed class ThreadCounters
+    {
+        public readonly long[] Hits = new long[FeatureRegistry.Count];
+        public readonly long[] Skips = new long[FeatureRegistry.Count];
+    }
+
     private static readonly FeatureRuntimeState[] States = new FeatureRuntimeState[FeatureRegistry.Count];
     private static readonly Harmony?[] FeatureHarmonies = new Harmony?[FeatureRegistry.Count];
     private static readonly bool[] ActiveGates = new bool[FeatureRegistry.Count];
-    private static readonly long[] HitCounts = new long[FeatureRegistry.Count];
-    private static readonly long[] SkipCounts = new long[FeatureRegistry.Count];
+    private static readonly ConcurrentBag<ThreadCounters> AllThreadCounters = new();
+    private static readonly long[] ResetHitOffsets = new long[FeatureRegistry.Count];
+    private static readonly long[] ResetSkipOffsets = new long[FeatureRegistry.Count];
     private static readonly List<GuardEntry> Guards = new List<GuardEntry>(48);
     private static readonly object GuardLock = new object();
+
+    [ThreadStatic]
+    private static ThreadCounters? tlCounters;
 
     public static bool EnableCircuitBreaker = true;
     public static bool DebugLogging = false;
@@ -58,6 +69,15 @@ public static class CompatManager
         }
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ThreadCounters RegisterThreadCounters()
+    {
+        var tc = new ThreadCounters();
+        tlCounters = tc;
+        AllThreadCounters.Add(tc);
+        return tc;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsActive(FeatureId id)
     {
@@ -67,24 +87,57 @@ public static class CompatManager
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void RecordHit(FeatureId id)
     {
-        Interlocked.Increment(ref HitCounts[(int)id]);
+        ThreadCounters tc = tlCounters ?? RegisterThreadCounters();
+        tc.Hits[(int)id]++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void RecordSkip(FeatureId id)
     {
-        Interlocked.Increment(ref SkipCounts[(int)id]);
+        ThreadCounters tc = tlCounters ?? RegisterThreadCounters();
+        tc.Skips[(int)id]++;
     }
 
-    public static long GetHits(FeatureId id) => Interlocked.Read(ref HitCounts[(int)id]);
-    public static long GetSkips(FeatureId id) => Interlocked.Read(ref SkipCounts[(int)id]);
+    private static long SumRawHits(int idx)
+    {
+        long sum = 0;
+        foreach (ThreadCounters tc in AllThreadCounters)
+        {
+            sum += Volatile.Read(ref tc.Hits[idx]);
+        }
+        return sum;
+    }
+
+    private static long SumRawSkips(int idx)
+    {
+        long sum = 0;
+        foreach (ThreadCounters tc in AllThreadCounters)
+        {
+            sum += Volatile.Read(ref tc.Skips[idx]);
+        }
+        return sum;
+    }
+
+    public static long GetHits(FeatureId id)
+    {
+        int idx = (int)id;
+        long val = SumRawHits(idx) - Volatile.Read(ref ResetHitOffsets[idx]);
+        return val > 0 ? val : 0;
+    }
+
+    public static long GetSkips(FeatureId id)
+    {
+        int idx = (int)id;
+        long val = SumRawSkips(idx) - Volatile.Read(ref ResetSkipOffsets[idx]);
+        return val > 0 ? val : 0;
+    }
 
     public static void ResetCounters()
     {
-        for (int i = 0; i < HitCounts.Length; i++)
+        for (int i = 0; i < FeatureRegistry.Count; i++)
         {
-            Interlocked.Exchange(ref HitCounts[i], 0L);
-            Interlocked.Exchange(ref SkipCounts[i], 0L);
+            Volatile.Write(ref ResetHitOffsets[i], SumRawHits(i));
+            Volatile.Write(ref ResetSkipOffsets[i], SumRawSkips(i));
         }
     }
 

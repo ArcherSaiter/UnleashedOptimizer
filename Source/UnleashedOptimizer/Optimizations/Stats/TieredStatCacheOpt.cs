@@ -147,9 +147,19 @@ internal static class TieredStatCacheOpt
     private static AccessTools.FieldRef<PawnCapacitiesHandler, Pawn>? capPawnRef;
 
     private static int globalStatGen = 1;
+    private static int sessionGen = 1;
 
     [ThreadStatic]
     private static int tlDepth;
+
+    [ThreadStatic]
+    private static Thing? tlLastThing;
+
+    [ThreadStatic]
+    private static ThingStatTable? tlLastTable;
+
+    [ThreadStatic]
+    private static int tlLastSessionGen;
 
     public static void Install(Harmony harmony)
     {
@@ -210,6 +220,7 @@ internal static class TieredStatCacheOpt
         GameLifecycleHooks.OnSessionReset += () =>
         {
             Interlocked.Increment(ref globalStatGen);
+            Interlocked.Increment(ref sessionGen);
             Volatile.Write(ref tierByStatIndex, null);
         };
         CompatManager.OnAuditCompleted += () =>
@@ -432,7 +443,19 @@ internal static class TieredStatCacheOpt
                 return true;
             }
 
-            ThingStatTable tbl = Tables.GetOrCreateValue(thing);
+            int curSess = Volatile.Read(ref sessionGen);
+            ThingStatTable tbl;
+            if (tlLastSessionGen == curSess && ReferenceEquals(tlLastThing, thing) && tlLastTable != null)
+            {
+                tbl = tlLastTable;
+            }
+            else
+            {
+                tbl = Tables.GetOrCreateValue(thing);
+                tlLastSessionGen = curSess;
+                tlLastThing = thing;
+                tlLastTable = tbl;
+            }
             int now = GenTicks.TicksGame;
             int epoch = Volatile.Read(ref tbl.Epoch);
             int ideoId = GetIdeoId(thing);
