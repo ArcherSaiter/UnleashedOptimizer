@@ -16,6 +16,7 @@ internal static class FastThingFilterAllowsOpt
 {
     private sealed class FilterPlan
     {
+        public List<SpecialThingFilterDef>? DisallowedList;
         public int DisallowedVer;
         public int DisallowedCount;
         public bool OnlySpecial;
@@ -462,6 +463,7 @@ internal static class FastThingFilterAllowsOpt
             int ep = Volatile.Read(ref classEpoch);
             FilterPlan? plan = ReferenceEquals(tlLastFilter, __instance) ? tlLastPlan : null;
             if (plan == null
+                || !ReferenceEquals(plan.DisallowedList, disallowed)
                 || plan.DisallowedVer != ver
                 || plan.DisallowedCount != sfCount
                 || plan.OnlySpecial != onlySpecial
@@ -470,6 +472,7 @@ internal static class FastThingFilterAllowsOpt
                 Holder holder = FilterCaches.GetOrCreateValue(__instance);
                 plan = Volatile.Read(ref holder.Current);
                 if (plan == null
+                    || !ReferenceEquals(plan.DisallowedList, disallowed)
                     || plan.DisallowedVer != ver
                     || plan.DisallowedCount != sfCount
                     || plan.OnlySpecial != onlySpecial
@@ -477,6 +480,7 @@ internal static class FastThingFilterAllowsOpt
                 {
                     plan = new FilterPlan
                     {
+                        DisallowedList = disallowed,
                         DisallowedVer = ver,
                         DisallowedCount = sfCount,
                         OnlySpecial = onlySpecial,

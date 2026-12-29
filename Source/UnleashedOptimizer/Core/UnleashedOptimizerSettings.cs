@@ -60,6 +60,8 @@ public sealed class UnleashedOptimizerSettings : ModSettings
     public int RoomStatCooldownTicks = 0;
     public bool ApparelOptimizePreFilter = true;
     public bool FastPawnGeneration = true;
+    public bool FastIdleWorkSearch = true;
+    public int IdleWorkSearchCooldownTicks = 150;
 
     // Managers & Lists
     public bool FastReachabilityCache = true;
@@ -152,6 +154,7 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         FeatureId.FastTraderStockGen => FastTraderStockGen,
         FeatureId.FastPawnGeneration => FastPawnGeneration,
         FeatureId.FastPawnIntervalAndThink => FastPawnIntervalAndThink,
+        FeatureId.FastIdleWorkSearch => FastIdleWorkSearch,
         _ => false
     };
 
@@ -215,6 +218,7 @@ public sealed class UnleashedOptimizerSettings : ModSettings
             case FeatureId.FastTraderStockGen: FastTraderStockGen = value; break;
             case FeatureId.FastPawnGeneration: FastPawnGeneration = value; break;
             case FeatureId.FastPawnIntervalAndThink: FastPawnIntervalAndThink = value; break;
+            case FeatureId.FastIdleWorkSearch: FastIdleWorkSearch = value; break;
         }
     }
 
@@ -238,6 +242,7 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         DisableLeafMotes = true;
         WildPlantSpawnerThrottleFactor = 5;
         WorldObjectTickInterval = 60;
+        IdleWorkSearchCooldownTicks = 150;
         CompatManager.SyncSettings(this);
     }
 
@@ -248,6 +253,7 @@ public sealed class UnleashedOptimizerSettings : ModSettings
             FeatureMeta meta = FeatureRegistry.All[i];
             SetFeatureEnabled(meta.Id, true);
         }
+        SetFeatureEnabled(FeatureId.FastIdleWorkSearch, false);
         StatCacheShortTicks = 1;
         StatCacheEventTicks = 1;
         CacheModdedStatParts = false;
@@ -261,6 +267,7 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         DisableLeafMotes = false;
         WildPlantSpawnerThrottleFactor = 1;
         WorldObjectTickInterval = 15;
+        IdleWorkSearchCooldownTicks = 0;
         CompatManager.SyncSettings(this);
     }
 
@@ -325,6 +332,8 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         Scribe_Values.Look(ref RoomStatCooldownTicks, "roomStatCooldownTicks", 0);
         Scribe_Values.Look(ref ApparelOptimizePreFilter, "apparelOptimizePreFilter", true);
         Scribe_Values.Look(ref FastPawnGeneration, "fastPawnGeneration", true);
+        Scribe_Values.Look(ref FastIdleWorkSearch, "fastIdleWorkSearch", true);
+        Scribe_Values.Look(ref IdleWorkSearchCooldownTicks, "idleWorkSearchCooldownTicks", 150);
 
         Scribe_Values.Look(ref FastReachabilityCache, "fastReachabilityCache", true);
         Scribe_Values.Look(ref QuestAndTaleTick, "questAndTaleTick", true);
@@ -366,6 +375,7 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         WildPlantTickMultiplier = Math.Clamp(WildPlantTickMultiplier, 1, 20);
         WildPlantSpawnerThrottleFactor = Math.Clamp(WildPlantSpawnerThrottleFactor, 1, 10);
         WorldObjectTickInterval = Math.Clamp(WorldObjectTickInterval, 1, 250);
+        IdleWorkSearchCooldownTicks = Math.Clamp(IdleWorkSearchCooldownTicks, 0, 480);
         DebugLogIntervalSeconds = Math.Clamp(DebugLogIntervalSeconds, 5, 300);
         base.ExposeData();
     }

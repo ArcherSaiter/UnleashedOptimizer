@@ -26,6 +26,7 @@ internal static class MemoryThoughtIndexOpt
 
     private sealed class Snapshot
     {
+        public List<Thought_Memory>? SourceList;
         public int Version;
         public int Count;
         public ulong Bloom0;
@@ -75,7 +76,7 @@ internal static class MemoryThoughtIndexOpt
         Holder holder = Cache.GetOrCreateValue(handler);
         int ver = listVersionRef!(memories);
         Snapshot? snap = Volatile.Read(ref holder.Current);
-        if (snap != null && snap.Version == ver && snap.Count == count)
+        if (snap != null && ReferenceEquals(snap.SourceList, memories) && snap.Version == ver && snap.Count == count)
         {
             return snap;
         }
@@ -114,6 +115,7 @@ internal static class MemoryThoughtIndexOpt
 
         var built = new Snapshot
         {
+            SourceList = memories,
             Version = ver,
             Count = count,
             Bloom0 = b0,

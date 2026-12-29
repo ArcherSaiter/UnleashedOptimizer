@@ -271,6 +271,15 @@ internal static class UnleashedOptimizerSettingsUI
                     1,
                     250);
             }
+            else if (meta.Id == FeatureId.FastIdleWorkSearch && settings.FastIdleWorkSearch)
+            {
+                DrawIndentSlider(
+                    listing,
+                    "UO_Set_IdleWorkSearchCooldownTicks".Translate(settings.IdleWorkSearchCooldownTicks),
+                    ref settings.IdleWorkSearchCooldownTicks,
+                    30,
+                    480);
+            }
         }
 
         listing.Gap(8f);

@@ -13,6 +13,7 @@ internal static class IdleEquipmentAndVerbOpt
 {
     private sealed class EquippableHolder
     {
+        public List<ThingComp>? CompsList;
         public int CompsVersion = -1;
         public CompEquippable? Comp;
     }
@@ -77,7 +78,7 @@ internal static class IdleEquipmentAndVerbOpt
 
         EquippableHolder holder = EquippableCache.GetOrCreateValue(eq);
         int ver = compsVersionRef!(comps);
-        if (Volatile.Read(ref holder.CompsVersion) == ver)
+        if (ReferenceEquals(Volatile.Read(ref holder.CompsList), comps) && Volatile.Read(ref holder.CompsVersion) == ver)
         {
             return Volatile.Read(ref holder.Comp);
         }
@@ -92,6 +93,7 @@ internal static class IdleEquipmentAndVerbOpt
             }
         }
         Volatile.Write(ref holder.Comp, found);
+        Volatile.Write(ref holder.CompsList, comps);
         Volatile.Write(ref holder.CompsVersion, ver);
         return found;
     }

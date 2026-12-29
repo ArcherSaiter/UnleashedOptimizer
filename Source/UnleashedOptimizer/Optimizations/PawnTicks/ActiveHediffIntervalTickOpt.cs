@@ -46,6 +46,7 @@ internal static class ActiveHediffIntervalTickOpt
 
     private sealed class Plan
     {
+        public List<Hediff>? SourceList;
         public int Version;
         public int Count;
         public int DirtyGen;
@@ -396,6 +397,7 @@ internal static class ActiveHediffIntervalTickOpt
 
         return new Plan
         {
+            SourceList = hediffs,
             Version = ver,
             Count = count,
             DirtyGen = dirtyGen,
@@ -441,7 +443,12 @@ internal static class ActiveHediffIntervalTickOpt
                 int epoch = Volatile.Read(ref classEpoch);
                 Plan? plan = Volatile.Read(ref state.CurrentPlan);
 
-                if (plan == null || plan.Version != ver || plan.Count != count || plan.DirtyGen != dirtyGen || plan.Epoch != epoch)
+                if (plan == null
+                    || !ReferenceEquals(plan.SourceList, hediffs)
+                    || plan.Version != ver
+                    || plan.Count != count
+                    || plan.DirtyGen != dirtyGen
+                    || plan.Epoch != epoch)
                 {
                     FlushPendingAge(state);
                     plan = BuildPlan(hediffs, ver, dirtyGen, epoch);

@@ -16,10 +16,13 @@ internal static class DisabledWorkTagsCacheOpt
     {
         public WorkTags Tags;
         public int Tick;
+        public List<Hediff>? HediffsList;
         public int HediffVer;
         public int HediffCount;
+        public List<RoyalTitle>? TitlesList;
         public int TitlesVer;
         public Ideo? Ideo;
+        public List<Precept>? PreceptsList;
         public int PreceptsVer;
         public int DisabledGen;
         public int QuestGen;
@@ -258,10 +261,13 @@ internal static class DisabledWorkTagsCacheOpt
             {
                 Tags = __result,
                 Tick = GenTicks.TicksGame,
+                HediffsList = hediffs,
                 HediffVer = hediffs != null && hediffVersionRef != null ? hediffVersionRef(hediffs) : 0,
                 HediffCount = hediffs?.Count ?? 0,
+                TitlesList = titles,
                 TitlesVer = titles != null && titleVersionRef != null ? titleVersionRef(titles) : 0,
                 Ideo = ideo,
+                PreceptsList = precepts,
                 PreceptsVer = precepts != null && preceptVersionRef != null ? preceptVersionRef(precepts) : 0,
                 DisabledGen = Volatile.Read(ref globalDisabledGen) + Volatile.Read(ref holder.PawnGen),
                 QuestGen = Volatile.Read(ref questGen),
@@ -280,6 +286,10 @@ internal static class DisabledWorkTagsCacheOpt
     private static bool MatchesState(Pawn p, Snapshot s)
     {
         List<Hediff>? hediffs = p.health?.hediffSet?.hediffs;
+        if (!ReferenceEquals(hediffs, s.HediffsList))
+        {
+            return false;
+        }
         int hCount = hediffs?.Count ?? 0;
         if (hCount != s.HediffCount)
         {
@@ -291,6 +301,10 @@ internal static class DisabledWorkTagsCacheOpt
         }
 
         List<RoyalTitle>? titles = p.royalty?.AllTitlesForReading;
+        if (!ReferenceEquals(titles, s.TitlesList))
+        {
+            return false;
+        }
         if (titles != null && titleVersionRef != null && titleVersionRef(titles) != s.TitlesVer)
         {
             return false;
@@ -301,9 +315,17 @@ internal static class DisabledWorkTagsCacheOpt
         {
             return false;
         }
-        if (ideo != null && preceptVersionRef != null && preceptVersionRef(ideo.PreceptsListForReading) != s.PreceptsVer)
+        if (ideo != null)
         {
-            return false;
+            List<Precept> precepts = ideo.PreceptsListForReading;
+            if (!ReferenceEquals(precepts, s.PreceptsList))
+            {
+                return false;
+            }
+            if (preceptVersionRef != null && preceptVersionRef(precepts) != s.PreceptsVer)
+            {
+                return false;
+            }
         }
 
         bool isMutant = p.IsMutant;

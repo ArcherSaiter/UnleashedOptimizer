@@ -394,6 +394,15 @@ Lossless: Identical hauling and storage behavior.</UO_Feat_FastHaulStorageIndex_
 
 Lossless: Identical room-size perceptions and need lookups; safe for parallel pawn ticking.</UO_Feat_FastRoomSizeAndNeeds_Tip>
 
+  <UO_Feat_FastIdleWorkSearch>Event-invalidated idle work-search cooldown &amp; peaceful wait skip</UO_Feat_FastIdleWorkSearch>
+  <UO_Feat_FastIdleWorkSearch_Short>Cools down empty idle WorkGiver scans (wakes immediately on new jobs) and skips JobDriver_Wait target scans on peaceful fire-free maps.</UO_Feat_FastIdleWorkSearch_Short>
+  <UO_Feat_FastIdleWorkSearch_Tip>Idle colonists normally re-scan every single WorkGiver (40–120+ scanners across hauling, crafting, bills, and mod jobs) every ~1–2 seconds and run JobDriver_Wait.CheckForAutoAttack() every 4 ticks:
+• Idle WorkGiver Cooldown: When a normal (non-emergency) work scan returns NoJob, caches the empty result for a short configurable cooldown (first empty scan uses half cooldown) so idle pawns fall cleanly through to wandering or Do Something For Idle (DSFI). Wakes in 0 ticks whenever designations, blueprints, bills, unforbidden/spawned haulables, growing zones, work priorities, timetables, area restrictions, or draft states change—and never delays emergency jobs, drafted pawns, or prioritized work.
+• Peaceful Wait Auto-Attack Skip: Skips adjacent-cell hostile/fire scans during Wait jobs when the map has zero fires and no hostile targets.
+
+Lossless under Lossless Only (cooldown disabled).</UO_Feat_FastIdleWorkSearch_Tip>
+  <UO_Set_IdleWorkSearchCooldownTicks>Idle work-search cooldown after empty scan: {0} ticks (60 ticks = 1 sec at 1x)</UO_Set_IdleWorkSearchCooldownTicks>
+
   <!-- Tab 4: Managers & Lists -->
   <UO_Sec_Managers>Global Managers &amp; O(1) Colony List Indexing</UO_Sec_Managers>
 

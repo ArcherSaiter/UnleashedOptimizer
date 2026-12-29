@@ -16,6 +16,7 @@ internal static class FastFactionRelationLookupOpt
 
     private sealed class RelationIndex
     {
+        public List<FactionRelation>? SourceList;
         public int ListVer;
         public int ListCount;
         public FactionRelation?[] ByLoadId = Array.Empty<FactionRelation?>();
@@ -53,7 +54,7 @@ internal static class FastFactionRelationLookupOpt
     {
         Holder holder = Caches.GetOrCreateValue(faction);
         RelationIndex? existing = Volatile.Read(ref holder.Current);
-        if (existing != null && existing.ListVer == ver && existing.ListCount == count)
+        if (existing != null && ReferenceEquals(existing.SourceList, list) && existing.ListVer == ver && existing.ListCount == count)
         {
             return existing;
         }
@@ -100,6 +101,7 @@ internal static class FastFactionRelationLookupOpt
 
         var rebuilt = new RelationIndex
         {
+            SourceList = list,
             ListVer = ver,
             ListCount = count,
             ByLoadId = byLoadId,

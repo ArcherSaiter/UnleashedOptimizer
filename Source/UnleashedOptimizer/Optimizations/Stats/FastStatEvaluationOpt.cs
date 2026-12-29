@@ -28,6 +28,7 @@ internal static class FastStatEvaluationOpt
     private sealed class IdeoPlan
     {
         public int CacheId;
+        public List<Precept>? PreceptsList;
         public int PreceptsVer;
         public int Epoch;
         public PreceptDef[] OffsetPrecepts = Array.Empty<PreceptDef>();
@@ -50,6 +51,7 @@ internal static class FastStatEvaluationOpt
 
     private sealed class ApparelPlan
     {
+        public List<Apparel>? ApparelList;
         public int Version;
         public int Count;
         public int Epoch;
@@ -215,7 +217,7 @@ internal static class FastStatEvaluationOpt
         int ep = Volatile.Read(ref planEpoch);
 
         IdeoPlan plan = IdeoPlans.GetOrCreateValue(ideo);
-        if (plan.CacheId == cacheId && plan.PreceptsVer == ver && plan.Epoch == ep)
+        if (plan.CacheId == cacheId && ReferenceEquals(plan.PreceptsList, precepts) && plan.PreceptsVer == ver && plan.Epoch == ep)
         {
             return plan;
         }
@@ -243,6 +245,7 @@ internal static class FastStatEvaluationOpt
         var built = new IdeoPlan
         {
             CacheId = cacheId,
+            PreceptsList = precepts,
             PreceptsVer = ver,
             Epoch = ep,
             OffsetPrecepts = off != null ? off.ToArray() : Array.Empty<PreceptDef>(),
@@ -398,7 +401,7 @@ internal static class FastStatEvaluationOpt
         int ep = Volatile.Read(ref planEpoch);
 
         ApparelPlan plan = ApparelPlans.GetOrCreateValue(tracker);
-        if (plan.Version == ver && plan.Count == count && plan.Epoch == ep)
+        if (ReferenceEquals(plan.ApparelList, worn) && plan.Version == ver && plan.Count == count && plan.Epoch == ep)
         {
             return plan;
         }
@@ -415,6 +418,7 @@ internal static class FastStatEvaluationOpt
 
         var built = new ApparelPlan
         {
+            ApparelList = worn,
             Version = ver,
             Count = count,
             Epoch = ep,

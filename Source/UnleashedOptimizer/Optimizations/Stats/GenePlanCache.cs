@@ -11,6 +11,8 @@ namespace UnleashedOptimizer.Optimizations.Stats;
 
 internal sealed class GenePlan
 {
+    public List<Gene>? XenoList;
+    public List<Gene>? EndoList;
     public int XenoVer;
     public int XenoCount;
     public int EndoVer;
@@ -69,6 +71,7 @@ internal static class GenePlanCache
         Holder holder = Cache.GetOrCreateValue(tracker);
         GenePlan? plan = Volatile.Read(ref holder.Current);
         if (plan != null
+            && ReferenceEquals(plan.XenoList, xeno) && ReferenceEquals(plan.EndoList, endo)
             && plan.XenoVer == xv && plan.XenoCount == xc
             && plan.EndoVer == ev && plan.EndoCount == ec
             && plan.Epoch == ep)
@@ -76,12 +79,14 @@ internal static class GenePlanCache
             return plan;
         }
 
-        return Rebuild(holder, tracker, xv, xc, ev, ec, ep);
+        return Rebuild(holder, tracker, xeno, endo, xv, xc, ev, ec, ep);
     }
 
     private static GenePlan Rebuild(
         Holder holder,
         Pawn_GeneTracker tracker,
+        List<Gene> xeno,
+        List<Gene> endo,
         int xv,
         int xc,
         int ev,
@@ -118,6 +123,8 @@ internal static class GenePlanCache
 
         var built = new GenePlan
         {
+            XenoList = xeno,
+            EndoList = endo,
             XenoVer = xv,
             XenoCount = xc,
             EndoVer = ev,

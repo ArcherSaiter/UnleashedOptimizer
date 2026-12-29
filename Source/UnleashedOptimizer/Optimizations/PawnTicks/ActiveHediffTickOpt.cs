@@ -41,6 +41,7 @@ internal static class ActiveHediffTickOpt
 
     private sealed class Plan
     {
+        public List<Hediff>? SourceList;
         public int Version;
         public int Count;
         public int Epoch;
@@ -268,6 +269,7 @@ internal static class ActiveHediffTickOpt
 
         return new Plan
         {
+            SourceList = hediffs,
             Version = ver,
             Count = count,
             Epoch = epoch,
@@ -310,7 +312,7 @@ internal static class ActiveHediffTickOpt
             int epoch = Volatile.Read(ref classificationEpoch);
             Plan? plan = Volatile.Read(ref state.CurrentPlan);
 
-            if (plan == null || plan.Version != ver || plan.Count != count || plan.Epoch != epoch)
+            if (plan == null || !ReferenceEquals(plan.SourceList, hediffs) || plan.Version != ver || plan.Count != count || plan.Epoch != epoch)
             {
                 plan = BuildPlan(hediffs, ver, epoch);
                 Volatile.Write(ref state.CurrentPlan, plan);

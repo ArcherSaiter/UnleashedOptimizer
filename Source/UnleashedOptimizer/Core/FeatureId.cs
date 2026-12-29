@@ -59,7 +59,8 @@ public enum FeatureId
     FastSingleTickManagers = 52,
     FastTraderStockGen = 53,
     FastPawnGeneration = 54,
-    FastPawnIntervalAndThink = 55
+    FastPawnIntervalAndThink = 55,
+    FastIdleWorkSearch = 56
 }
 
 public enum FeatureTab
@@ -107,7 +108,7 @@ public sealed class FeatureMeta
 
 public static class FeatureRegistry
 {
-    public const int Count = 56;
+    public const int Count = 57;
 
     public static readonly FeatureMeta[] All =
     [
@@ -183,7 +184,8 @@ public static class FeatureRegistry
         new FeatureMeta(FeatureId.FastSingleTickManagers, FeatureTab.Managers, "FastSingleTickManagers", isLossless: true),
         new FeatureMeta(FeatureId.FastTraderStockGen, FeatureTab.Managers, "FastTraderStockGen", isLossless: true),
         new FeatureMeta(FeatureId.FastPawnGeneration, FeatureTab.ColonyAI, "FastPawnGeneration", isLossless: true),
-        new FeatureMeta(FeatureId.FastPawnIntervalAndThink, FeatureTab.PawnTicks, "FastPawnIntervalAndThink", isLossless: true)
+        new FeatureMeta(FeatureId.FastPawnIntervalAndThink, FeatureTab.PawnTicks, "FastPawnIntervalAndThink", isLossless: true),
+        new FeatureMeta(FeatureId.FastIdleWorkSearch, FeatureTab.ColonyAI, "FastIdleWorkSearch", isLossless: false)
     ];
 
     public static FeatureMeta Get(FeatureId id) => All[(int)id];

@@ -52,6 +52,7 @@ public static class CompatManager
     private static readonly long[] ResetHitOffsets = new long[FeatureRegistry.Count];
     private static readonly long[] ResetSkipOffsets = new long[FeatureRegistry.Count];
     private static readonly List<GuardEntry> Guards = new List<GuardEntry>(48);
+    private static readonly Dictionary<string, (FeatureId Feature, string Reason)> UnpatchedSubHarmonies = new(StringComparer.Ordinal);
     private static readonly object GuardLock = new object();
 
     [ThreadStatic]
@@ -239,7 +240,11 @@ public static class CompatManager
 
     public static void SchedulePostStartupAudit()
     {
-        LongEventHandler.ExecuteWhenFinished(RunCompatibilityAudit);
+        // Two hops push RunCompatibilityAudit past StaticConstructorOnStartupUtility.CallAll()
+        // and any ExecuteWhenFinished actions queued by [StaticConstructorOnStartup] mods.
+        LongEventHandler.ExecuteWhenFinished(() =>
+            LongEventHandler.ExecuteWhenFinished(() =>
+                LongEventHandler.ExecuteWhenFinished(RunCompatibilityAudit)));
     }
 
     public static void RunCompatibilityAudit()
@@ -252,6 +257,18 @@ public static class CompatManager
 
         var coexistMap = new List<string>[FeatureRegistry.Count];
         var subHarmoniesUnpatched = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int i = 0; i < FeatureRegistry.Count; i++)
+        {
+            States[i].CoexistNotes = string.Empty;
+        }
+
+        foreach (KeyValuePair<string, (FeatureId Feature, string Reason)> kv in UnpatchedSubHarmonies)
+        {
+            subHarmoniesUnpatched.Add(kv.Key);
+            int idx = (int)kv.Value.Feature;
+            States[idx].CoexistNotes = AppendLine(States[idx].CoexistNotes, "Sub-patch stepped aside: " + kv.Value.Reason);
+        }
 
         for (int i = 0; i < snapshot.Length; i++)
         {
@@ -313,9 +330,10 @@ public static class CompatManager
                         {
                             // Ignore
                         }
+                        UnpatchedSubHarmonies[entry.SubHarmony.Id] = (entry.Feature, reason);
+                        state.CoexistNotes = AppendLine(state.CoexistNotes, "Sub-patch stepped aside: " + reason);
+                        Log.Warning($"[UnleashedOptimizer] [Compat] Sub-patch in {FeatureRegistry.Get(entry.Feature).Key} stepped aside due to {reason}.");
                     }
-                    state.CoexistNotes = AppendLine(state.CoexistNotes, "Sub-patch stepped aside: " + reason);
-                    Log.Warning($"[UnleashedOptimizer] [Compat] Sub-patch in {FeatureRegistry.Get(entry.Feature).Key} stepped aside due to {reason}.");
                 }
                 else
                 {

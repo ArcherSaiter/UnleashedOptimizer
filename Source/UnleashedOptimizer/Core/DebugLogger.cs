@@ -121,7 +121,7 @@ internal static class DebugLogger
     {
         var sb = new StringBuilder(2048);
         sb.AppendLine("=== UnleashedOptimizer Full Debug & Diagnostic Snapshot ===");
-        sb.AppendLine($"Version: 1.7.1 | RimWorld: {VersionControl.CurrentVersionStringWithRev} | Features: {FeatureRegistry.Count}");
+        sb.AppendLine($"Version: 1.7.2 | RimWorld: {VersionControl.CurrentVersionStringWithRev} | Features: {FeatureRegistry.Count}");
 
         if (Current.Game != null && Find.TickManager != null)
         {
@@ -159,7 +159,8 @@ internal static class DebugLogger
         sb.AppendLine(
             $"Tunables: StatShort={settings.StatCacheShortTicks}t, StatEvent={settings.StatCacheEventTicks}t, " +
             $"ModdedStatParts={settings.CacheModdedStatParts}, BillTTL={settings.BillCountCacheTicks}t, " +
-            $"CustomBills={settings.CacheCustomBillCounters}, RoomStatCooldown={settings.RoomStatCooldownTicks}t");
+            $"CustomBills={settings.CacheCustomBillCounters}, RoomStatCooldown={settings.RoomStatCooldownTicks}t, " +
+            $"IdleWorkCooldown={settings.IdleWorkSearchCooldownTicks}t");
 
         sb.Append(CompatManager.BuildReport());
         Log.Message(sb.ToString());

@@ -73,6 +73,7 @@ public sealed class UnleashedOptimizerMod : Mod
         CompatManager.TryApplyFeature(FeatureId.RoomStatsAndTemp, Settings.RoomStatsAndTemp, RoomStatsAndTempOpt.Install);
         CompatManager.TryApplyFeature(FeatureId.ApparelOptimizePreFilter, Settings.ApparelOptimizePreFilter, ApparelOptimizePreFilterOpt.Install);
         CompatManager.TryApplyFeature(FeatureId.FastPawnGeneration, Settings.FastPawnGeneration, FastPawnGenerationOpt.Install);
+        CompatManager.TryApplyFeature(FeatureId.FastIdleWorkSearch, Settings.FastIdleWorkSearch, FastIdleWorkSearchOpt.Install);
 
         // Managers & Lists
         CompatManager.TryApplyFeature(FeatureId.FastReachabilityCache, Settings.FastReachabilityCache, FastReachabilityCacheOpt.Install);
@@ -92,7 +93,7 @@ public sealed class UnleashedOptimizerMod : Mod
         CompatManager.TryApplyFeature(FeatureId.FastTraderStockGen, Settings.FastTraderStockGen, FastTraderStockGenOpt.Install);
 
         CompatManager.SchedulePostStartupAudit();
-        Log.Message("[UnleashedOptimizer] Initialized 56 TPS optimization modules.");
+        Log.Message("[UnleashedOptimizer] Initialized 57 TPS optimization modules.");
     }
 
     public override string SettingsCategory() => "UnleashedOptimizer";

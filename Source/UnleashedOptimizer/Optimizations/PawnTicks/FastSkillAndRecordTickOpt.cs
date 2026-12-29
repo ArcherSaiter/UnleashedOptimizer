@@ -14,6 +14,7 @@ internal static class FastSkillAndRecordTickOpt
 {
     private sealed class SkillIndexMap
     {
+        public List<SkillRecord>? SourceList;
         public int Version;
         public int Count;
         public SkillRecord?[] ByIndex = Array.Empty<SkillRecord>();
@@ -105,6 +106,7 @@ internal static class FastSkillAndRecordTickOpt
 
         return new SkillIndexMap
         {
+            SourceList = skills,
             Version = ver,
             Count = count,
             ByIndex = arr
@@ -135,7 +137,7 @@ internal static class FastSkillAndRecordTickOpt
             Holder holder = SkillMaps.GetOrCreateValue(__instance);
             int ver = skillListVersionRef!(skills);
             SkillIndexMap? map = Volatile.Read(ref holder.Map);
-            if (map == null || map.Version != ver || map.Count != count)
+            if (map == null || !ReferenceEquals(map.SourceList, skills) || map.Version != ver || map.Count != count)
             {
                 map = BuildSkillMap(skills, ver, count);
                 Volatile.Write(ref holder.Map, map);

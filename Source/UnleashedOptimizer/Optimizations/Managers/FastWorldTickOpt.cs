@@ -24,6 +24,7 @@ internal static class FastWorldTickOpt
 
     private sealed class HolderPlan
     {
+        public List<WorldObject>? SourceList;
         public int Version = -1;
         public int Count = -1;
         public int Epoch = -1;
@@ -326,6 +327,7 @@ internal static class FastWorldTickOpt
             }
         }
 
+        plan.SourceList = all;
         plan.Version = ver;
         plan.Count = count;
         plan.Epoch = ep;
@@ -444,7 +446,7 @@ internal static class FastWorldTickOpt
             int now = GenTicks.TicksGame;
 
             HolderPlan plan = HolderPlans.GetOrCreateValue(__instance);
-            if (plan.Version != ver || plan.Count != count || plan.Epoch != ep)
+            if (!ReferenceEquals(plan.SourceList, list) || plan.Version != ver || plan.Count != count || plan.Epoch != ep)
             {
                 RebuildPlan(plan, list, ver, count, ep, now);
             }

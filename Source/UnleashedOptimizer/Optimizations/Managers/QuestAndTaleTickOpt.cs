@@ -14,6 +14,7 @@ internal static class QuestAndTaleTickOpt
 {
     private sealed class QuestTickState
     {
+        public List<Quest>? HistList;
         public int LastHistVersion = -1;
         public int EarliestClearTick = int.MaxValue;
         public readonly List<Quest> PendingHistorical = new();
@@ -21,6 +22,7 @@ internal static class QuestAndTaleTickOpt
 
     private sealed class TaleExpireState
     {
+        public List<Tale>? SourceList;
         public int LastVersion = -1;
         public int LastUsedGen = -1;
         public int NextExpireAbsTick = int.MinValue;
@@ -105,7 +107,7 @@ internal static class QuestAndTaleTickOpt
             QuestTickState state = QuestStates.GetOrCreateValue(__instance);
 
             int histVer = questListVerRef!(historical);
-            if (state.LastHistVersion != histVer)
+            if (!ReferenceEquals(state.HistList, historical) || state.LastHistVersion != histVer)
             {
                 RebuildPendingHistorical(historical, state, histVer);
             }
@@ -167,6 +169,7 @@ internal static class QuestAndTaleTickOpt
                 UpdateEarliestClear(state, q);
             }
         }
+        state.HistList = historical;
         state.LastHistVersion = ver;
     }
 
@@ -227,7 +230,10 @@ internal static class QuestAndTaleTickOpt
             int used = Volatile.Read(ref taleUsedGen);
             int nowAbs = Find.TickManager.TicksAbs;
 
-            if (state.LastVersion == ver && state.LastUsedGen == used && nowAbs < state.NextExpireAbsTick)
+            if (ReferenceEquals(state.SourceList, tales)
+                && state.LastVersion == ver
+                && state.LastUsedGen == used
+                && nowAbs < state.NextExpireAbsTick)
             {
                 CompatManager.RecordSkip(FeatureId.QuestAndTaleTick);
                 return false;
@@ -254,6 +260,7 @@ internal static class QuestAndTaleTickOpt
                 }
             }
 
+            state.SourceList = tales;
             state.LastVersion = taleListVerRef!(tales);
             state.LastUsedGen = used;
             state.NextExpireAbsTick = earliestExpire;

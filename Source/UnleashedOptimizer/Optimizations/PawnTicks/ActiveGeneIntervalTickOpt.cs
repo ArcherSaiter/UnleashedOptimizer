@@ -15,6 +15,8 @@ internal static class ActiveGeneIntervalTickOpt
 {
     private sealed class Plan
     {
+        public List<Gene>? XenoList;
+        public List<Gene>? EndoList;
         public int XenoVer;
         public int XenoCount;
         public int EndoVer;
@@ -107,6 +109,8 @@ internal static class ActiveGeneIntervalTickOpt
 
         return new Plan
         {
+            XenoList = xeno,
+            EndoList = endo,
             XenoVer = xv,
             XenoCount = xc,
             EndoVer = ev,
@@ -141,6 +145,7 @@ internal static class ActiveGeneIntervalTickOpt
             Holder holder = Cache.GetOrCreateValue(__instance);
             Plan? plan = Volatile.Read(ref holder.Current);
             if (plan == null
+                || !ReferenceEquals(plan.XenoList, xeno) || !ReferenceEquals(plan.EndoList, endo)
                 || plan.XenoVer != xv || plan.XenoCount != xc
                 || plan.EndoVer != ev || plan.EndoCount != ec
                 || plan.Epoch != ep)

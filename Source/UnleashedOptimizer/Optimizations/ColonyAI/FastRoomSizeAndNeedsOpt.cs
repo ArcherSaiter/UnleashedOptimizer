@@ -25,6 +25,7 @@ internal static class FastRoomSizeAndNeedsOpt
 
     private sealed class NeedArraySnapshot
     {
+        public List<Need>? SourceList;
         public int Ver;
         public int Count;
         public Need?[] ByDefIndex = Array.Empty<Need?>();
@@ -314,7 +315,10 @@ internal static class FastRoomSizeAndNeedsOpt
     {
         NeedHolder holder = NeedsCaches.GetOrCreateValue(tracker);
         NeedArraySnapshot? existing = Volatile.Read(ref holder.Current);
-        if (existing != null && existing.Ver == ver && existing.Count == count)
+        if (existing != null
+            && ReferenceEquals(existing.SourceList, list)
+            && existing.Ver == ver
+            && existing.Count == count)
         {
             return existing;
         }
@@ -341,6 +345,7 @@ internal static class FastRoomSizeAndNeedsOpt
 
         var rebuilt = new NeedArraySnapshot
         {
+            SourceList = list,
             Ver = ver,
             Count = count,
             ByDefIndex = arr

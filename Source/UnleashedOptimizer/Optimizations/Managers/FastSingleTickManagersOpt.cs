@@ -16,6 +16,7 @@ internal static class FastSingleTickManagersOpt
 {
     private sealed class MapCompPlan
     {
+        public List<MapComponent>? SourceList;
         public int Version = -1;
         public int Count = -1;
         public int Epoch = -1;
@@ -24,6 +25,7 @@ internal static class FastSingleTickManagersOpt
 
     private sealed class WorldCompPlan
     {
+        public List<WorldComponent>? SourceList;
         public int Version = -1;
         public int Count = -1;
         public int Epoch = -1;
@@ -37,6 +39,7 @@ internal static class FastSingleTickManagersOpt
 
     private sealed class ScenPlan
     {
+        public List<ScenPart>? SourceList;
         public int Version = -1;
         public int Count = -1;
         public int Epoch = -1;
@@ -45,6 +48,7 @@ internal static class FastSingleTickManagersOpt
 
     private sealed class GameEndLetterCache
     {
+        public List<Letter>? SourceList;
         public int Version = -1;
         public int Count = -1;
         public bool HasGameEndedLetter;
@@ -198,7 +202,7 @@ internal static class FastSingleTickManagersOpt
             int ep = Volatile.Read(ref classEpoch);
             MapCompPlan plan = MapCompPlans.GetOrCreateValue(map!);
 
-            if (plan.Version != ver || plan.Count != count || plan.Epoch != ep)
+            if (!ReferenceEquals(plan.SourceList, comps) || plan.Version != ver || plan.Count != count || plan.Epoch != ep)
             {
                 var list = new List<MapComponent>(count);
                 for (int i = 0; i < count; i++)
@@ -210,6 +214,7 @@ internal static class FastSingleTickManagersOpt
                     }
                 }
                 plan.Active = list.Count > 0 ? list.ToArray() : Array.Empty<MapComponent>();
+                plan.SourceList = comps;
                 plan.Version = ver;
                 plan.Count = count;
                 plan.Epoch = ep;
@@ -274,7 +279,7 @@ internal static class FastSingleTickManagersOpt
             int ep = Volatile.Read(ref classEpoch);
             WorldCompPlan plan = WorldCompPlans.GetOrCreateValue(world!);
 
-            if (plan.Version != ver || plan.Count != count || plan.Epoch != ep)
+            if (!ReferenceEquals(plan.SourceList, comps) || plan.Version != ver || plan.Count != count || plan.Epoch != ep)
             {
                 var list = new List<WorldComponent>(count);
                 for (int i = 0; i < count; i++)
@@ -286,6 +291,7 @@ internal static class FastSingleTickManagersOpt
                     }
                 }
                 plan.Active = list.Count > 0 ? list.ToArray() : Array.Empty<WorldComponent>();
+                plan.SourceList = comps;
                 plan.Version = ver;
                 plan.Count = count;
                 plan.Epoch = ep;
@@ -381,7 +387,7 @@ internal static class FastSingleTickManagersOpt
             int ep = Volatile.Read(ref classEpoch);
             ScenPlan plan = ScenPlans.GetOrCreateValue(__instance);
 
-            if (plan.Version != ver || plan.Count != count || plan.Epoch != ep)
+            if (!ReferenceEquals(plan.SourceList, parts) || plan.Version != ver || plan.Count != count || plan.Epoch != ep)
             {
                 var list = new List<ScenPart>(2);
                 for (int i = 0; i < count; i++)
@@ -393,6 +399,7 @@ internal static class FastSingleTickManagersOpt
                     }
                 }
                 plan.Active = list.Count > 0 ? list.ToArray() : Array.Empty<ScenPart>();
+                plan.SourceList = parts;
                 plan.Version = ver;
                 plan.Count = count;
                 plan.Epoch = ep;
@@ -452,7 +459,7 @@ internal static class FastSingleTickManagersOpt
 
             int ver = letterListVerRef!(letters);
             GameEndLetterCache cache = EndLetterCaches.GetOrCreateValue(ls);
-            if (cache.Version != ver || cache.Count != count)
+            if (!ReferenceEquals(cache.SourceList, letters) || cache.Version != ver || cache.Count != count)
             {
                 bool found = false;
                 LetterDef endedDef = LetterDefOf.GameEnded;
@@ -465,6 +472,7 @@ internal static class FastSingleTickManagersOpt
                     }
                 }
                 cache.HasGameEndedLetter = found;
+                cache.SourceList = letters;
                 cache.Version = ver;
                 cache.Count = count;
             }

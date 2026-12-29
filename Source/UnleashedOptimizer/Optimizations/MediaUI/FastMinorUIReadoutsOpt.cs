@@ -216,17 +216,21 @@ internal static class FastMinorUIReadoutsOpt
             nameof(MouseoverReadoutOnGUIPrefix),
             WowgagPrefix);
 
-        // Sub-patch C: TimeControls & PlaySettings
-        var hControls = new Harmony(baseId + ".controls");
-        PatchTarget(hControls,
+        // Sub-patch C: TimeControls & PlaySettings (independent sub-Harmonies so one UI mod only steps aside its own method)
+        var hTimeControls = new Harmony(baseId + ".timecontrols");
+        PatchTarget(hTimeControls,
             AccessTools.DeclaredMethod(typeof(TimeControls), nameof(TimeControls.DoTimeControlsGUI), new[] { typeof(Rect) }),
             nameof(DoTimeControlsGUIPrefix),
             WowgagPrefix);
-        PatchTarget(hControls,
+
+        var hWorldControls = new Harmony(baseId + ".worldcontrols");
+        PatchTarget(hWorldControls,
             AccessTools.DeclaredMethod(typeof(PlaySettings), "DoWorldViewControls", new[] { typeof(WidgetRow) }),
             nameof(DoWorldViewControlsPrefix),
             WowgagPrefix);
-        PatchTarget(hControls,
+
+        var hMapControls = new Harmony(baseId + ".mapcontrols");
+        PatchTarget(hMapControls,
             AccessTools.DeclaredMethod(typeof(PlaySettings), "DoMapControls", new[] { typeof(WidgetRow) }),
             nameof(DoMapControlsPrefix),
             WowgagPrefix);

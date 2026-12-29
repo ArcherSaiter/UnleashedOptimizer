@@ -32,6 +32,8 @@ internal static class FastHaulStorageIndexOpt
 
     private sealed class ManagerSnapshot
     {
+        public List<IHaulDestination>? DestsList;
+        public List<SlotGroup>? GroupsList;
         public int DestVer;
         public int GroupVer;
         public int PrioGen;
@@ -232,6 +234,8 @@ internal static class FastHaulStorageIndexOpt
         Holder holder = Snapshots.GetOrCreateValue(hdm);
         ManagerSnapshot? snap = Volatile.Read(ref holder.Current);
         if (snap != null
+            && ReferenceEquals(snap.DestsList, dests)
+            && ReferenceEquals(snap.GroupsList, groups)
             && snap.DestVer == dv
             && snap.GroupVer == gv
             && snap.PrioGen == pg
@@ -267,6 +271,8 @@ internal static class FastHaulStorageIndexOpt
         int planCap = Math.Max(DefDatabase<ThingDef>.DefCount + 64, 512);
         var built = new ManagerSnapshot
         {
+            DestsList = dests,
+            GroupsList = groups,
             DestVer = dv,
             GroupVer = gv,
             PrioGen = pg,

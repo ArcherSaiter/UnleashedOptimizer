@@ -32,6 +32,7 @@ internal sealed class HediffSetSnapshot
         EffecterComps = Array.Empty<HediffComp_Effecter>()
     };
 
+    public List<Hediff>? SourceList;
     public int Version;
     public int Count;
     public int Epoch;
@@ -168,7 +169,11 @@ internal static class HediffSetSnapshotCache
         int ver = listVersionRef!(hediffs);
         int epoch = Volatile.Read(ref classEpoch);
         HediffSetSnapshot? snap = Volatile.Read(ref holder.Current);
-        if (snap != null && snap.Version == ver && snap.Count == count && snap.Epoch == epoch)
+        if (snap != null
+            && ReferenceEquals(snap.SourceList, hediffs)
+            && snap.Version == ver
+            && snap.Count == count
+            && snap.Epoch == epoch)
         {
             return snap;
         }
@@ -283,6 +288,7 @@ internal static class HediffSetSnapshotCache
 
         var built = new HediffSetSnapshot
         {
+            SourceList = hediffs,
             Version = ver,
             Count = count,
             Epoch = epoch,

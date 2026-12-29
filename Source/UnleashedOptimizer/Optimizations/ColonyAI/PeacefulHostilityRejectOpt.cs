@@ -86,6 +86,18 @@ internal static class PeacefulHostilityRejectOpt
         foreignHostileTo = ReflectionUtil.HasForeignPatch(mHostileThing) || ReflectionUtil.HasForeignPatch(mHostileFaction);
     }
 
+    internal static bool TryIsMapPeacefulFor(Map? map, Thing? searcher, out bool peaceful)
+    {
+        if (aggroMentalRef == null || factionlessHumanlikesRef == null || allTargetsRef == null)
+        {
+            peaceful = false;
+            return false;
+        }
+
+        peaceful = IsMapPeacefulFor(map, searcher);
+        return true;
+    }
+
     private static bool IsMapPeacefulFor(Map? map, Thing? searcher)
     {
         if (map?.attackTargetsCache == null || searcher == null || !searcher.Spawned)

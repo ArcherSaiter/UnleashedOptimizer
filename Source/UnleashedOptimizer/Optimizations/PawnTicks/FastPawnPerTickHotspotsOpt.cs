@@ -21,6 +21,8 @@ internal static class FastPawnPerTickHotspotsOpt
 {
     private sealed class GeneTickPlan
     {
+        public List<Gene>? XenoList;
+        public List<Gene>? EndoList;
         public int XenoVer;
         public int XenoCount;
         public int EndoVer;
@@ -305,6 +307,8 @@ internal static class FastPawnPerTickHotspotsOpt
 
         return new GeneTickPlan
         {
+            XenoList = xeno,
+            EndoList = endo,
             XenoVer = xv,
             XenoCount = xc,
             EndoVer = ev,
@@ -339,6 +343,7 @@ internal static class FastPawnPerTickHotspotsOpt
             GeneTickHolder holder = GeneTickCache.GetOrCreateValue(__instance);
             GeneTickPlan? plan = Volatile.Read(ref holder.Current);
             if (plan == null
+                || !ReferenceEquals(plan.XenoList, xeno) || !ReferenceEquals(plan.EndoList, endo)
                 || plan.XenoVer != xv || plan.XenoCount != xc
                 || plan.EndoVer != ev || plan.EndoCount != ec
                 || plan.Epoch != ep)

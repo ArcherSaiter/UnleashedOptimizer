@@ -23,6 +23,7 @@ internal static class FastIdeoLookupOpt
     private sealed class PreceptIndex
     {
         public int CacheId;
+        public List<Precept>? PreceptsList;
         public int PreceptsVer;
         public int PreceptsCount;
         public Dictionary<PreceptDef, Precept> FirstByDef = null!;
@@ -187,6 +188,7 @@ internal static class FastIdeoLookupOpt
         PreceptIndex? existing = Volatile.Read(ref holder.Precept);
         if (existing != null
             && existing.CacheId == cacheId
+            && ReferenceEquals(existing.PreceptsList, precepts)
             && existing.PreceptsVer == ver
             && existing.PreceptsCount == count)
         {
@@ -270,6 +272,7 @@ internal static class FastIdeoLookupOpt
         var rebuilt = new PreceptIndex
         {
             CacheId = cacheId,
+            PreceptsList = precepts,
             PreceptsVer = ver,
             PreceptsCount = count,
             FirstByDef = firstByDef,

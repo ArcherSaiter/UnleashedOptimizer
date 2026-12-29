@@ -38,6 +38,7 @@ internal static class FastDirectRelationIndexOpt
 
     private sealed class DirectRelSnapshot
     {
+        public List<DirectPawnRelation>? SourceList;
         public int Ver;
         public int Count;
         public Dictionary<PawnRelationDef, DirectPawnRelation[]> ByDef = null!;
@@ -99,7 +100,7 @@ internal static class FastDirectRelationIndexOpt
     {
         Holder holder = Caches.GetOrCreateValue(tracker);
         DirectRelSnapshot? existing = Volatile.Read(ref holder.Current);
-        if (existing != null && existing.Ver == ver && existing.Count == count)
+        if (existing != null && ReferenceEquals(existing.SourceList, list) && existing.Ver == ver && existing.Count == count)
         {
             return existing;
         }
@@ -152,6 +153,7 @@ internal static class FastDirectRelationIndexOpt
 
         var rebuilt = new DirectRelSnapshot
         {
+            SourceList = list,
             Ver = ver,
             Count = count,
             ByDef = byDef,

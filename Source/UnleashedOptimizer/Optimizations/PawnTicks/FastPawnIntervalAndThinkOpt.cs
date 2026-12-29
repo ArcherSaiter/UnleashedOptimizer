@@ -38,6 +38,7 @@ internal static class FastPawnIntervalAndThinkOpt
 
     private sealed class VoluntaryLordCache
     {
+        public List<Lord>? SourceList;
         public int Version = -1;
         public int Count = -1;
         public bool AnyVoluntary;
@@ -401,7 +402,7 @@ internal static class FastPawnIntervalAndThinkOpt
 
             int ver = lordListVerRef!(lords);
             VoluntaryLordCache cache = LordCache.GetOrCreateValue(map);
-            if (cache.Version != ver || cache.Count != count)
+            if (!ReferenceEquals(cache.SourceList, lords) || cache.Version != ver || cache.Count != count)
             {
                 bool anyVol = false;
                 for (int i = 0; i < count; i++)
@@ -413,6 +414,7 @@ internal static class FastPawnIntervalAndThinkOpt
                     }
                 }
                 cache.AnyVoluntary = anyVol;
+                cache.SourceList = lords;
                 cache.Version = ver;
                 cache.Count = count;
             }
