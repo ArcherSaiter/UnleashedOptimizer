@@ -46,7 +46,7 @@ internal static class IdlePawnTrackersOpt
         {
             var hApp = new Harmony(baseId + ".apparel");
             hApp.Patch(mApparel, prefix: new HarmonyMethod(typeof(IdlePawnTrackersOpt), nameof(ApparelTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mApparel, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hApp);
+            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mApparel, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hApp);
         }
 
         // Sub-patch B: Pawn_PsychicEntropyTracker.PsychicEntropyTrackerTickInterval
@@ -67,20 +67,23 @@ internal static class IdlePawnTrackersOpt
             psyfocusFallPerDayFn = (Func<Pawn_PsychicEntropyTracker, float>)mPsyFall.CreateDelegate(typeof(Func<Pawn_PsychicEntropyTracker, float>));
             var hPsy = new Harmony(baseId + ".psychic");
             hPsy.Patch(mPsyTick, prefix: new HarmonyMethod(typeof(IdlePawnTrackersOpt), nameof(PsychicTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mPsyTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hPsy);
+            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mPsyTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hPsy);
         }
 
-        // Sub-patch C: Pawn_GuestTracker.GuestTrackerTickInterval
+        // Sub-patch C: Pawn_GuestTracker.GuestTrackerTickInterval (O(1) fast-exit off-cadence and for non-prisoner/non-slave guests)
         guestPawnRef = ReflectionUtil.TryFieldRef<Pawn_GuestTracker, Pawn>("pawn")
             ?? throw new InvalidOperationException("Pawn_GuestTracker.pawn not found.");
         MethodInfo? mGuest = AccessTools.DeclaredMethod(typeof(Pawn_GuestTracker), nameof(Pawn_GuestTracker.GuestTrackerTickInterval), new[] { typeof(int) });
         if (mGuest != null)
         {
             var hGuest = new Harmony(baseId + ".guest");
-            hGuest.Patch(mGuest, prefix: new HarmonyMethod(typeof(IdlePawnTrackersOpt), nameof(GuestTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mGuest, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hGuest);
-            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, AccessTools.Method(typeof(PrisonBreakUtility), nameof(PrisonBreakUtility.InitiatePrisonBreakMtbDays)), GuardMode.StepAsideOnConflict, subHarmony: hGuest);
-            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, AccessTools.Method(typeof(SlaveRebellionUtility), nameof(SlaveRebellionUtility.InitiateSlaveRebellionMtbDays)), GuardMode.StepAsideOnConflict, subHarmony: hGuest);
+            hGuest.Patch(mGuest, prefix: new HarmonyMethod(typeof(IdlePawnTrackersOpt), nameof(GuestTickPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.IdlePawnTrackers,
+                mGuest,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hGuest);
         }
 
         // Sub-patch D: Pawn_RoyaltyTracker.RoyaltyTrackerTickInterval
@@ -97,7 +100,7 @@ internal static class IdlePawnTrackersOpt
         {
             var hRoy = new Harmony(baseId + ".royalty");
             hRoy.Patch(mRoyalty, prefix: new HarmonyMethod(typeof(IdlePawnTrackersOpt), nameof(RoyaltyTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mRoyalty, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hRoy);
+            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mRoyalty, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hRoy);
         }
 
         // Sub-patch E: Pawn_IdeoTracker.IdeoTrackerTickInterval
@@ -118,7 +121,7 @@ internal static class IdlePawnTrackersOpt
             recacheIdeoComponentsFn = (Action<Pawn_IdeoTracker>)mRecacheIdeo.CreateDelegate(typeof(Action<Pawn_IdeoTracker>));
             var hIdeo = new Harmony(baseId + ".ideo");
             hIdeo.Patch(mIdeoTick, prefix: new HarmonyMethod(typeof(IdlePawnTrackersOpt), nameof(IdeoTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mIdeoTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hIdeo);
+            CompatManager.RegisterGuard(FeatureId.IdlePawnTrackers, mIdeoTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hIdeo);
         }
     }
 
@@ -252,55 +255,13 @@ internal static class IdlePawnTrackersOpt
             return true;
         }
 
-        try
+        if (__instance.guestStatusInt == GuestStatus.Guest || !guestPawnRef!(__instance).IsHashIntervalTick(2500, delta))
         {
-            GuestStatus status = __instance.guestStatusInt;
-            if (status != GuestStatus.Prisoner && status != GuestStatus.Slave)
-            {
-                CompatManager.RecordSkip(FeatureId.IdlePawnTrackers);
-                return false;
-            }
-
-            Pawn pawn = guestPawnRef!(__instance);
-            if (status == GuestStatus.Prisoner)
-            {
-                if (ModsConfig.BiotechActive
-                    && pawn.IsHashIntervalTick(15000, delta)
-                    && SanguophageUtility.CanSafelyBeQueuedForHemogenExtraction(pawn)
-                    && __instance.IsInteractionEnabled(PrisonerInteractionModeDefOf.HemogenFarm))
-                {
-                    HealthCardUtility.CreateSurgeryBill(pawn, RecipeDefOf.ExtractHemogenPack, null, null, sendMessages: false);
-                }
-
-                if (pawn.IsHashIntervalTick(2500, delta))
-                {
-                    float mtb = PrisonBreakUtility.InitiatePrisonBreakMtbDays(pawn);
-                    if (mtb >= 0f && Rand.MTBEventOccurs(mtb, 60000f, 2500f))
-                    {
-                        PrisonBreakUtility.StartPrisonBreak(pawn);
-                    }
-                }
-            }
-            else
-            {
-                if (pawn.IsHashIntervalTick(2500, delta))
-                {
-                    float mtb = SlaveRebellionUtility.InitiateSlaveRebellionMtbDays(pawn);
-                    if (mtb >= 0f && Rand.MTBEventOccurs(mtb, 60000f, 2500f))
-                    {
-                        SlaveRebellionUtility.StartSlaveRebellion(pawn);
-                    }
-                }
-            }
-
-            CompatManager.RecordHit(FeatureId.IdlePawnTrackers);
+            CompatManager.RecordSkip(FeatureId.IdlePawnTrackers);
             return false;
         }
-        catch (Exception ex)
-        {
-            CompatManager.ReportRuntimeError(FeatureId.IdlePawnTrackers, ex);
-            return true;
-        }
+
+        return true;
     }
 
     private static bool RoyaltyTickPrefix(Pawn_RoyaltyTracker __instance, int delta)

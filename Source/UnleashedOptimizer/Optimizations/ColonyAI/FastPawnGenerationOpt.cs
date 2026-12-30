@@ -62,6 +62,8 @@ internal static class FastPawnGenerationOpt
     private static readonly ConditionalWeakTable<BackstoryCategoryFilter, BackstoryFilterCache> BackstoryCaches = new();
     private static WeaponIndex weaponIdx = new();
     private static ApparelIndex apparelIdx = new();
+    private static List<ThingStuffPair>? fullApparelList;
+    private static int apparelNarrowDepth;
 
     private static int cachedTraitDefCount = -1;
     private static readonly TraitGenderTable?[] TraitTables = new TraitGenderTable?[3];
@@ -295,8 +297,13 @@ internal static class FastPawnGenerationOpt
             relNonBloodRef = AccessTools.StaticFieldRefAccess<PawnRelationDef[]>(fNonBlood);
 
             var hRel = new Harmony(baseId + ".relations");
-            hRel.Patch(mGenRel, prefix: new HarmonyMethod(typeof(FastPawnGenerationOpt), nameof(GeneratePawnRelationsPrefix)));
-            CompatManager.RegisterGuard(FeatureId.FastPawnGeneration, mGenRel, GuardMode.StepAsideOnConflict, subHarmony: hRel);
+            hRel.Patch(mGenRel, prefix: new HarmonyMethod(typeof(FastPawnGenerationOpt), nameof(GeneratePawnRelationsPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastPawnGeneration,
+                mGenRel,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hRel);
         }
 
         CompatManager.OnAuditCompleted += ClearAllCaches;
@@ -308,6 +315,8 @@ internal static class FastPawnGenerationOpt
         BackstoryCaches.Clear();
         weaponIdx = new WeaponIndex();
         apparelIdx = new ApparelIndex();
+        fullApparelList = null;
+        apparelNarrowDepth = 0;
         cachedTraitDefCount = -1;
         TraitTables[0] = null;
         TraitTables[1] = null;
@@ -676,6 +685,15 @@ internal static class FastPawnGenerationOpt
         return apparelIdx;
     }
 
+    private static List<ThingStuffPair> CaptureFullApparelList(List<ThingStuffPair> cur)
+    {
+        if (apparelNarrowDepth == 0)
+        {
+            fullApparelList = cur;
+        }
+        return fullApparelList ?? cur;
+    }
+
     private static List<ThingStuffPair> GetByThingDef(ApparelIndex idx, ThingDef def)
     {
         return idx.ByThingDef.TryGetValue(def, out List<ThingStuffPair>? list) ? list : idx.EmptyList;
@@ -707,7 +725,7 @@ internal static class FastPawnGenerationOpt
             return;
         }
 
-        ApparelIndex idx = EnsureApparelIndex(orig);
+        ApparelIndex idx = EnsureApparelIndex(CaptureFullApparelList(orig));
         if (!idx.ByKindNoSpecReq.TryGetValue(kind, out List<ThingStuffPair>? narrowed))
         {
             var seen = new HashSet<ThingStuffPair>();
@@ -768,6 +786,7 @@ internal static class FastPawnGenerationOpt
         }
 
         __state = orig;
+        apparelNarrowDepth++;
         allApparelPairsRef() = narrowed;
         CompatManager.RecordHit(FeatureId.FastPawnGeneration);
     }
@@ -786,8 +805,9 @@ internal static class FastPawnGenerationOpt
             return;
         }
 
-        ApparelIndex idx = EnsureApparelIndex(orig);
+        ApparelIndex idx = EnsureApparelIndex(CaptureFullApparelList(orig));
         __state = orig;
+        apparelNarrowDepth++;
         allApparelPairsRef() = GetByThingDef(idx, apparelDef);
         CompatManager.RecordHit(FeatureId.FastPawnGeneration);
     }
@@ -806,8 +826,9 @@ internal static class FastPawnGenerationOpt
             return;
         }
 
-        ApparelIndex idx = EnsureApparelIndex(orig);
+        ApparelIndex idx = EnsureApparelIndex(CaptureFullApparelList(orig));
         __state = orig;
+        apparelNarrowDepth++;
         allApparelPairsRef() = idx.FreeWarmth;
     }
 
@@ -825,8 +846,9 @@ internal static class FastPawnGenerationOpt
             return;
         }
 
-        ApparelIndex idx = EnsureApparelIndex(orig);
+        ApparelIndex idx = EnsureApparelIndex(CaptureFullApparelList(orig));
         __state = orig;
+        apparelNarrowDepth++;
         allApparelPairsRef() = idx.FreeToxic;
     }
 
@@ -844,8 +866,9 @@ internal static class FastPawnGenerationOpt
             return;
         }
 
-        ApparelIndex idx = EnsureApparelIndex(orig);
+        ApparelIndex idx = EnsureApparelIndex(CaptureFullApparelList(orig));
         __state = orig;
+        apparelNarrowDepth++;
         allApparelPairsRef() = idx.FreeVacuum;
     }
 
@@ -855,6 +878,10 @@ internal static class FastPawnGenerationOpt
         {
             allApparelPairsRef!() = __state;
             __state = null;
+            if (apparelNarrowDepth > 0)
+            {
+                apparelNarrowDepth--;
+            }
         }
     }
 
@@ -864,6 +891,10 @@ internal static class FastPawnGenerationOpt
         {
             allApparelPairsRef!() = __state;
             __state = null;
+            if (apparelNarrowDepth > 0)
+            {
+                apparelNarrowDepth--;
+            }
         }
     }
 
@@ -883,7 +914,7 @@ internal static class FastPawnGenerationOpt
             List<ThingDef>? reqApparel = pawn.kindDef.apparelRequired;
             if (reqApparel != null && reqApparel.Count > 0)
             {
-                ApparelIndex idx = EnsureApparelIndex(allApparelPairsRef!());
+                ApparelIndex idx = EnsureApparelIndex(CaptureFullApparelList(allApparelPairsRef!()));
                 for (int i = 0; i < reqApparel.Count; i++)
                 {
                     ThingDef reqDef = reqApparel[i];
@@ -1322,16 +1353,35 @@ internal static class FastPawnGenerationOpt
 
     private static int ComputeWorldSignature()
     {
-        var wp = Find.WorldPawns;
-        int wpCount = wpAliveRef!(wp).Count + wpMothRef!(wp).Count + wpDeadRef!(wp).Count;
+        var wp = Find.World != null ? Find.WorldPawns : null;
+        int wpCount = wp != null ? (wpAliveRef!(wp).Count + wpMothRef!(wp).Count + wpDeadRef!(wp).Count) : 0;
         int mapPawnSum = 0;
-        List<Map> maps = Find.Maps;
-        int mCount = maps.Count;
-        for (int i = 0; i < mCount; i++)
+        List<Map>? maps = Find.Maps;
+        int mCount = maps?.Count ?? 0;
+        if (maps != null)
         {
-            mapPawnSum += maps[i].mapPawns.AllPawnsCount;
+            for (int i = 0; i < mCount; i++)
+            {
+                mapPawnSum += maps[i].mapPawns.AllPawnsCount;
+            }
         }
-        return unchecked((wpCount * 397) ^ (mapPawnSum * 31) ^ mCount);
+
+        int genSum = 0;
+        List<List<Pawn>>? genNow = PawnGroupKindWorker.pawnsBeingGeneratedNow;
+        if (genNow != null)
+        {
+            for (int i = 0; i < genNow.Count; i++)
+            {
+                List<Pawn>? grp = genNow[i];
+                if (grp != null)
+                {
+                    genSum = unchecked((genSum * 31) + grp.Count);
+                }
+            }
+        }
+
+        int startCount = Find.GameInitData?.startingAndOptionalPawns?.Count ?? 0;
+        return unchecked((wpCount * 397) ^ (mapPawnSum * 31) ^ (genSum * 17) ^ (startCount * 13) ^ mCount);
     }
 
     private static bool GeneratePawnRelationsPrefix(Pawn pawn, ref PawnGenerationRequest request)

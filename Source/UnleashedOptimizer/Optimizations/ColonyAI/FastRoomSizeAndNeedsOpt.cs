@@ -92,6 +92,15 @@ internal static class FastRoomSizeAndNeedsOpt
             harmony.Patch(mRebuild, postfix: new HarmonyMethod(typeof(FastRoomSizeAndNeedsOpt), nameof(OnUpdaterRebuild)));
         }
 
+        MethodInfo? mRebuildDirty = AccessTools.DeclaredMethod(typeof(RegionAndRoomUpdater), nameof(RegionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms));
+        if (mRebuildDirty != null)
+        {
+            harmony.Patch(
+                mRebuildDirty,
+                prefix: new HarmonyMethod(typeof(FastRoomSizeAndNeedsOpt), nameof(OnUpdaterDirtyPrefix)),
+                postfix: new HarmonyMethod(typeof(FastRoomSizeAndNeedsOpt), nameof(OnUpdaterDirtyPostfix)));
+        }
+
         MethodInfo? mSetRoof = AccessTools.DeclaredMethod(typeof(RoofGrid), nameof(RoofGrid.SetRoof), new[] { typeof(IntVec3), typeof(RoofDef) });
         if (mSetRoof != null)
         {
@@ -131,6 +140,19 @@ internal static class FastRoomSizeAndNeedsOpt
     }
 
     private static void OnUpdaterRebuild(RegionAndRoomUpdater __instance) => InvalidateMap(updaterMapRef!(__instance));
+
+    private static void OnUpdaterDirtyPrefix(RegionAndRoomUpdater __instance, out bool __state)
+    {
+        __state = __instance != null && __instance.Enabled && __instance.AnythingToRebuild;
+    }
+
+    private static void OnUpdaterDirtyPostfix(RegionAndRoomUpdater __instance, bool __state)
+    {
+        if (__state && __instance != null)
+        {
+            InvalidateMap(updaterMapRef!(__instance));
+        }
+    }
 
     private static void OnRoofSet(RoofGrid __instance) => InvalidateMap(roofMapRef!(__instance));
 

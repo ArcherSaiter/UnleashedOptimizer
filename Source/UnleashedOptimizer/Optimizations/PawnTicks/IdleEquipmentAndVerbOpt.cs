@@ -50,8 +50,13 @@ internal static class IdleEquipmentAndVerbOpt
         string baseId = FeatureRegistry.Get(FeatureId.IdleEquipmentAndVerb).SubId;
 
         var hEquip = new Harmony(baseId + ".equip");
-        hEquip.Patch(equipTick, prefix: new HarmonyMethod(typeof(IdleEquipmentAndVerbOpt), nameof(EquipmentTrackerTickPrefix)));
-        CompatManager.RegisterGuard(FeatureId.IdleEquipmentAndVerb, equipTick, GuardMode.StepAsideOnConflict, subHarmony: hEquip);
+        hEquip.Patch(equipTick, prefix: new HarmonyMethod(typeof(IdleEquipmentAndVerbOpt), nameof(EquipmentTrackerTickPrefix)) { priority = Priority.Low });
+        CompatManager.RegisterGuard(
+            FeatureId.IdleEquipmentAndVerb,
+            equipTick,
+            GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+            allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+            subHarmony: hEquip);
 
         var hVerbs = new Harmony(baseId + ".verbs");
         hVerbs.Patch(mVerbsTick, prefix: new HarmonyMethod(typeof(IdleEquipmentAndVerbOpt), nameof(VerbsTickPrefix)));

@@ -121,7 +121,7 @@ internal static class DebugLogger
     {
         var sb = new StringBuilder(2048);
         sb.AppendLine("=== UnleashedOptimizer Full Debug & Diagnostic Snapshot ===");
-        sb.AppendLine($"Version: 1.7.2 | RimWorld: {VersionControl.CurrentVersionStringWithRev} | Features: {FeatureRegistry.Count}");
+        sb.AppendLine($"Version: 3.0.0 | RimWorld: {VersionControl.CurrentVersionStringWithRev} | Features: {FeatureRegistry.Count}");
 
         if (Current.Game != null && Find.TickManager != null)
         {
@@ -141,7 +141,7 @@ internal static class DebugLogger
         {
             string pkg = mod.PackageIdPlayerFacing ?? mod.PackageId ?? string.Empty;
             string name = mod.Name ?? string.Empty;
-            if (ContainsAny(pkg, name, "guiperformancepatch", "wowgag", "rocketman", "missilegirl", "cosmodrome",
+            if (ContainsAny(pkg, name, "wowgag.wpp", "guiperformancepatch", "wowgag", "rocketman", "missilegirl", "cosmodrome",
                     "performanceesmolas", "esmolas", "axensperformance", "axeno7", "dubsperformanceanalyzer", "dubwise.performanceanalyzer"))
             {
                 anyPerfMod = true;

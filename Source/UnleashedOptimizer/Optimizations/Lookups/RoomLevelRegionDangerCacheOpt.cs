@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using HarmonyLib;
+using RimWorld;
 using UnleashedOptimizer.Core;
 using Verse;
 
@@ -13,11 +15,12 @@ internal static class RoomLevelRegionDangerCacheOpt
     private const int RoomSlots = 16;
     private const int RoomSlotMask = RoomSlots - 1;
 
-    private struct RoomSlot
+    private sealed class RoomSlot
     {
         public int Seq;
         public int PawnId;
         public int Tick;
+        public int SafeVer;
         public int TempBits;
         public bool VacHot;
         public Danger Danger;
@@ -26,18 +29,31 @@ internal static class RoomLevelRegionDangerCacheOpt
     private sealed class RoomDangerCache
     {
         public readonly RoomSlot[] Slots = new RoomSlot[RoomSlots];
+
+        public RoomDangerCache()
+        {
+            for (int i = 0; i < Slots.Length; i++)
+            {
+                Slots[i] = new RoomSlot();
+            }
+        }
     }
 
     private sealed class PawnSafeRangeSlot
     {
         public int Seq;
+        public int Ver;
         public int Tick = -1;
+        public int HediffVer = -1;
+        public int ApparelVer = -1;
         public float Min;
         public float Max;
     }
 
     private static ConditionalWeakTable<Room, RoomDangerCache> RoomCaches = new();
     private static ConditionalWeakTable<Pawn, PawnSafeRangeSlot> PawnSafeRanges = new();
+    private static AccessTools.FieldRef<List<Hediff>, int>? hediffVerRef;
+    private static AccessTools.FieldRef<List<Apparel>, int>? apparelVerRef;
     private static int sessionGen = 1;
 
     [ThreadStatic]
@@ -56,6 +72,9 @@ internal static class RoomLevelRegionDangerCacheOpt
     private static bool tlVacHot;
 
     [ThreadStatic]
+    private static int tlSafeVer;
+
+    [ThreadStatic]
     private static Danger tlDanger;
 
     [ThreadStatic]
@@ -63,6 +82,9 @@ internal static class RoomLevelRegionDangerCacheOpt
 
     public static void Install(Harmony harmony)
     {
+        hediffVerRef = ReflectionUtil.TryListVersionRef<Hediff>();
+        apparelVerRef = ReflectionUtil.TryListVersionRef<Apparel>();
+
         MethodInfo dangerFor = AccessTools.DeclaredMethod(typeof(Region), nameof(Region.DangerFor), new[] { typeof(Pawn) })
             ?? throw new InvalidOperationException("Region.DangerFor not found.");
 
@@ -80,36 +102,49 @@ internal static class RoomLevelRegionDangerCacheOpt
         CompatManager.RegisterGuard(FeatureId.RoomLevelRegionDangerCache, dangerFor, GuardMode.StepAsideOnConflict);
     }
 
-    private static FloatRange GetPawnSafeRangeFast(Pawn p, int now)
+    private static FloatRange GetPawnSafeRangeFast(Pawn p, int now, out int safeVer)
     {
+        List<Hediff>? hediffs = p.health?.hediffSet?.hediffs;
+        List<Apparel>? apparel = p.apparel?.WornApparel;
+        int hv = hediffs != null && hediffVerRef != null ? hediffVerRef(hediffs) : 0;
+        int av = apparel != null && apparelVerRef != null ? apparelVerRef(apparel) : 0;
+
         PawnSafeRangeSlot slot = PawnSafeRanges.GetOrCreateValue(p);
         int s1 = Volatile.Read(ref slot.Seq);
         if ((s1 & 1) == 0 && s1 != 0)
         {
             int cTick = slot.Tick;
+            int cVer = slot.Ver;
+            int cHv = slot.HediffVer;
+            int cAv = slot.ApparelVer;
             float cMin = slot.Min;
             float cMax = slot.Max;
             Thread.MemoryBarrier();
-            if (Volatile.Read(ref slot.Seq) == s1 && cTick == now)
+            if (Volatile.Read(ref slot.Seq) == s1
+                && (uint)(now - cTick) < 60u
+                && cHv == hv
+                && cAv == av)
             {
+                safeVer = cVer;
                 return new FloatRange(cMin, cMax);
             }
         }
 
         FloatRange range = p.SafeTemperatureRange();
-        int s0 = Interlocked.Increment(ref slot.Seq);
-        if ((s0 & 1) != 0)
+        int newVer = hv ^ (av * 397) ^ (now >> 6);
+        int s0 = Volatile.Read(ref slot.Seq);
+        if ((s0 & 1) == 0 && Interlocked.CompareExchange(ref slot.Seq, s0 + 1, s0) == s0)
         {
             slot.Tick = now;
+            slot.Ver = newVer;
+            slot.HediffVer = hv;
+            slot.ApparelVer = av;
             slot.Min = range.min;
             slot.Max = range.max;
             Thread.MemoryBarrier();
-            Volatile.Write(ref slot.Seq, s0 + 1);
+            Volatile.Write(ref slot.Seq, s0 + 2);
         }
-        else
-        {
-            Interlocked.Decrement(ref slot.Seq);
-        }
+        safeVer = newVer;
 
         return range;
     }
@@ -141,9 +176,12 @@ internal static class RoomLevelRegionDangerCacheOpt
             int pawnId = p.thingIDNumber;
             int curSess = Volatile.Read(ref sessionGen);
 
+            FloatRange safe = GetPawnSafeRangeFast(p, now, out int safeVer);
+
             if (tlSessionGen == curSess
                 && tlPawnId == pawnId
-                && tlTick == now
+                && (uint)(now - tlTick) < 60u
+                && tlSafeVer == safeVer
                 && tlTempBits == tempBits
                 && tlVacHot == vacHot
                 && ReferenceEquals(tlRoom, room))
@@ -154,20 +192,22 @@ internal static class RoomLevelRegionDangerCacheOpt
             }
 
             RoomDangerCache rc = RoomCaches.GetOrCreateValue(room);
-            ref RoomSlot slot = ref rc.Slots[pawnId & RoomSlotMask];
+            RoomSlot slot = rc.Slots[pawnId & RoomSlotMask];
 
             int s1 = Volatile.Read(ref slot.Seq);
             if ((s1 & 1) == 0 && s1 != 0)
             {
                 int cPawn = slot.PawnId;
                 int cTick = slot.Tick;
+                int cSafeVer = slot.SafeVer;
                 int cTemp = slot.TempBits;
                 bool cVac = slot.VacHot;
                 Danger cDanger = slot.Danger;
                 Thread.MemoryBarrier();
                 if (Volatile.Read(ref slot.Seq) == s1
                     && cPawn == pawnId
-                    && cTick == now
+                    && (uint)(now - cTick) < 60u
+                    && cSafeVer == safeVer
                     && cTemp == tempBits
                     && cVac == vacHot)
                 {
@@ -175,6 +215,7 @@ internal static class RoomLevelRegionDangerCacheOpt
                     tlRoom = room;
                     tlPawnId = pawnId;
                     tlTick = now;
+                    tlSafeVer = safeVer;
                     tlTempBits = tempBits;
                     tlVacHot = vacHot;
                     tlDanger = cDanger;
@@ -184,7 +225,6 @@ internal static class RoomLevelRegionDangerCacheOpt
                 }
             }
 
-            FloatRange safe = GetPawnSafeRangeFast(p, now);
             Danger danger = safe.Includes(temp)
                 ? Danger.None
                 : (safe.ExpandedBy(80f).Includes(temp) ? Danger.Some : Danger.Deadly);
@@ -193,26 +233,24 @@ internal static class RoomLevelRegionDangerCacheOpt
                 danger = Danger.Deadly;
             }
 
-            int s0 = Interlocked.Increment(ref slot.Seq);
-            if ((s0 & 1) != 0)
+            int s0 = Volatile.Read(ref slot.Seq);
+            if ((s0 & 1) == 0 && Interlocked.CompareExchange(ref slot.Seq, s0 + 1, s0) == s0)
             {
                 slot.PawnId = pawnId;
                 slot.Tick = now;
+                slot.SafeVer = safeVer;
                 slot.TempBits = tempBits;
                 slot.VacHot = vacHot;
                 slot.Danger = danger;
                 Thread.MemoryBarrier();
-                Volatile.Write(ref slot.Seq, s0 + 1);
-            }
-            else
-            {
-                Interlocked.Decrement(ref slot.Seq);
+                Volatile.Write(ref slot.Seq, s0 + 2);
             }
 
             tlSessionGen = curSess;
             tlRoom = room;
             tlPawnId = pawnId;
             tlTick = now;
+            tlSafeVer = safeVer;
             tlTempBits = tempBits;
             tlVacHot = vacHot;
             tlDanger = danger;

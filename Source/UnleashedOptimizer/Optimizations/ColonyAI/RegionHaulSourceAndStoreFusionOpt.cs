@@ -19,6 +19,9 @@ internal static class RegionHaulSourceAndStoreFusionOpt
     private static AccessTools.FieldRef<RegionProcessorClosestThingReachable, bool>? lookInHaulSourcesRef;
     private static AccessTools.FieldRef<ListerThings, List<IHaulSource>>? listerHaulSourcesRef;
     private static Action<RegionProcessorClosestThingReachable, Region, Thing>? processThingFn;
+    private static Func<IntVec3, Map, Thing, bool>? noBlockersFn;
+    private static MethodInfo? mNoBlockersMethod;
+    private static volatile bool foreignNoBlockers;
 
     public static void Install(Harmony harmony)
     {
@@ -59,7 +62,7 @@ internal static class RegionHaulSourceAndStoreFusionOpt
             CompatManager.RegisterGuard(FeatureId.RegionHaulSourceAndStoreFusion, regionProc, GuardMode.StepAsideOnConflict, subHarmony: hReg);
         }
 
-        // Sub-patch 2: Single-pass StoreUtility.IsGoodStoreCell & NoStorageBlockersIn
+        // Sub-patch 2: Single-pass StoreUtility.IsGoodStoreCell & NoStorageBlockersIn (split sub-harmonies)
         MethodInfo? isGoodStore = AccessTools.DeclaredMethod(
             typeof(StoreUtility),
             nameof(StoreUtility.IsGoodStoreCell),
@@ -68,15 +71,51 @@ internal static class RegionHaulSourceAndStoreFusionOpt
             typeof(StoreUtility),
             "NoStorageBlockersIn",
             new[] { typeof(IntVec3), typeof(Map), typeof(Thing) });
-
-        if (isGoodStore != null && noBlockers != null)
+        mNoBlockersMethod = noBlockers;
+        if (noBlockers != null)
         {
-            var hStore = new Harmony(baseId + ".storecell");
-            hStore.Patch(isGoodStore, prefix: new HarmonyMethod(typeof(RegionHaulSourceAndStoreFusionOpt), nameof(IsGoodStoreCellPrefix)));
-            hStore.Patch(noBlockers, prefix: new HarmonyMethod(typeof(RegionHaulSourceAndStoreFusionOpt), nameof(NoStorageBlockersPrefix)));
-            CompatManager.RegisterGuard(FeatureId.RegionHaulSourceAndStoreFusion, isGoodStore, GuardMode.StepAsideOnConflict, subHarmony: hStore);
-            CompatManager.RegisterGuard(FeatureId.RegionHaulSourceAndStoreFusion, noBlockers, GuardMode.StepAsideOnConflict, subHarmony: hStore);
+            noBlockersFn = (Func<IntVec3, Map, Thing, bool>)noBlockers.CreateDelegate(typeof(Func<IntVec3, Map, Thing, bool>));
         }
+
+        if (isGoodStore != null)
+        {
+            var hGood = new Harmony(baseId + ".goodstore");
+            hGood.Patch(isGoodStore, prefix: new HarmonyMethod(typeof(RegionHaulSourceAndStoreFusionOpt), nameof(IsGoodStoreCellPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.RegionHaulSourceAndStoreFusion,
+                isGoodStore,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hGood);
+            if (noBlockers != null)
+            {
+                CompatManager.RegisterGuard(
+                    FeatureId.RegionHaulSourceAndStoreFusion,
+                    noBlockers,
+                    GuardMode.ObserveCoexist,
+                    allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                    subHarmony: hGood);
+            }
+        }
+        if (noBlockers != null)
+        {
+            var hNoBlock = new Harmony(baseId + ".noblockers");
+            hNoBlock.Patch(noBlockers, prefix: new HarmonyMethod(typeof(RegionHaulSourceAndStoreFusionOpt), nameof(NoStorageBlockersPrefix)));
+            CompatManager.RegisterGuard(
+                FeatureId.RegionHaulSourceAndStoreFusion,
+                noBlockers,
+                GuardMode.StepAsideOnConflict,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hNoBlock);
+        }
+
+        RefreshCompat();
+        CompatManager.OnAuditCompleted += RefreshCompat;
+    }
+
+    private static void RefreshCompat()
+    {
+        foreignNoBlockers = ReflectionUtil.HasForeignPatch(mNoBlockersMethod, ReflectionUtil.WppOwnerPrefix);
     }
 
     private static bool RegionProcessorPrefix(RegionProcessorClosestThingReachable __instance, Region reg, ref bool __result)
@@ -229,56 +268,85 @@ internal static class RegionHaulSourceAndStoreFusionOpt
                 return false;
             }
 
-            // Single-pass cell scan replacing: NoStorageBlockersIn + GetItemCount + GetMaxItemsAllowedInCell + ContainsStaticFire + IConstructible loop.
-            int maxItems = map.edificeGrid[map.cellIndices.CellToIndex(c)]?.MaxItemsInCell ?? 1;
-            List<Thing> list = map.thingGrid.ThingsListAtFast(c);
-            bool canStack = false;
-            int itemCount = 0;
-
-            for (int i = 0; i < list.Count; i++)
+            if (foreignNoBlockers && noBlockersFn != null)
             {
-                Thing thing2 = list[i];
-                if (thing2 is Fire { parent: null })
+                if (!noBlockersFn(c, map, t))
                 {
                     CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
                     __result = false;
                     return false;
                 }
-                if (thing2 is IConstructible && GenConstruct.BlocksConstruction(thing2, t))
+                List<Thing> listF = map.thingGrid.ThingsListAtFast(c);
+                for (int i = 0; i < listF.Count; i++)
                 {
-                    CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
-                    __result = false;
-                    return false;
-                }
-
-                ThingCategory cat = thing2.def.category;
-                if (cat == ThingCategory.Item)
-                {
-                    itemCount++;
-                }
-                if (!canStack && thing2.def.EverStorable(willMinifyIfPossible: false) && thing2.CanStackWith(t) && thing2.stackCount < thing2.def.stackLimit)
-                {
-                    canStack = true;
-                }
-                if (thing2.def.entityDefToBuild != null && thing2.def.entityDefToBuild.passability != Traversability.Standable)
-                {
-                    CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
-                    __result = false;
-                    return false;
-                }
-                if (thing2.def.surfaceType == SurfaceType.None && thing2.def.passability != Traversability.Standable && (maxItems <= 1 || cat != ThingCategory.Item))
-                {
-                    CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
-                    __result = false;
-                    return false;
+                    Thing thing2 = listF[i];
+                    if (thing2 is Fire { parent: null })
+                    {
+                        CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
+                        __result = false;
+                        return false;
+                    }
+                    if (thing2 is IConstructible && GenConstruct.BlocksConstruction(thing2, t))
+                    {
+                        CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
+                        __result = false;
+                        return false;
+                    }
                 }
             }
-
-            if (!canStack && itemCount >= maxItems)
+            else
             {
-                CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
-                __result = false;
-                return false;
+                // Single-pass cell scan replacing: NoStorageBlockersIn + GetItemCount + GetMaxItemsAllowedInCell + ContainsStaticFire + IConstructible loop.
+                int maxItems = map.edificeGrid[map.cellIndices.CellToIndex(c)]?.MaxItemsInCell ?? 1;
+                List<Thing> list = map.thingGrid.ThingsListAtFast(c);
+                bool canStack = false;
+                int itemCount = 0;
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    Thing thing2 = list[i];
+                    if (thing2 is Fire { parent: null })
+                    {
+                        CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
+                        __result = false;
+                        return false;
+                    }
+                    if (thing2 is IConstructible && GenConstruct.BlocksConstruction(thing2, t))
+                    {
+                        CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
+                        __result = false;
+                        return false;
+                    }
+
+                    ThingCategory cat = thing2.def.category;
+                    if (cat == ThingCategory.Item)
+                    {
+                        itemCount++;
+                    }
+                    if (!canStack && thing2.def.EverStorable(willMinifyIfPossible: false) && thing2.CanStackWith(t) && thing2.stackCount < thing2.def.stackLimit)
+                    {
+                        canStack = true;
+                    }
+                    if (thing2.def.entityDefToBuild != null && thing2.def.entityDefToBuild.passability != Traversability.Standable)
+                    {
+                        CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
+                        __result = false;
+                        return false;
+                    }
+                    if (thing2.def.surfaceType == SurfaceType.None && thing2.def.passability != Traversability.Standable && (maxItems <= 1 || cat != ThingCategory.Item))
+                    {
+                        CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
+                        __result = false;
+                        return false;
+                    }
+                }
+
+                if (!canStack && itemCount >= maxItems)
+                {
+                    CompatManager.RecordHit(FeatureId.RegionHaulSourceAndStoreFusion);
+                    __result = false;
+                    return false;
+                }
             }
 
             if (carrier != null)

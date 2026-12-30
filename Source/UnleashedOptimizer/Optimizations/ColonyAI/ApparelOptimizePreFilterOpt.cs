@@ -35,8 +35,13 @@ internal static class ApparelOptimizePreFilterOpt
         string baseId = FeatureRegistry.Get(FeatureId.ApparelOptimizePreFilter).SubId;
 
         var hScore = new Harmony(baseId + ".scoregain");
-        hScore.Patch(scoreGain, prefix: new HarmonyMethod(typeof(ApparelOptimizePreFilterOpt), nameof(ScoreGainPreFilter)));
-        CompatManager.RegisterGuard(FeatureId.ApparelOptimizePreFilter, scoreGain, GuardMode.StepAsideOnConflict, subHarmony: hScore);
+        hScore.Patch(scoreGain, prefix: new HarmonyMethod(typeof(ApparelOptimizePreFilterOpt), nameof(ScoreGainPreFilter)) { priority = Priority.Low });
+        CompatManager.RegisterGuard(
+            FeatureId.ApparelOptimizePreFilter,
+            scoreGain,
+            GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+            allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+            subHarmony: hScore);
 
         MethodInfo? tryGiveJob = AccessTools.DeclaredMethod(typeof(JobGiver_OptimizeApparel), "TryGiveJob", new[] { typeof(Pawn) });
         if (tryGiveJob != null && TargetGetAllThings != null && !ReflectionUtil.HasForeignPatch(tryGiveJob))

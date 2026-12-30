@@ -48,7 +48,8 @@ internal static class PlanetLongLatCacheOpt
         harmony.Patch(
             longLatInt,
             prefix: new HarmonyMethod(typeof(PlanetLongLatCacheOpt), nameof(LongLatPrefix)),
-            postfix: new HarmonyMethod(typeof(PlanetLongLatCacheOpt), nameof(LongLatPostfix)));
+            postfix: new HarmonyMethod(typeof(PlanetLongLatCacheOpt), nameof(LongLatPostfix)),
+            finalizer: new HarmonyMethod(typeof(PlanetLongLatCacheOpt), nameof(LongLatFinalizer)));
 
         GameLifecycleHooks.OnSessionReset += () => Layers = new ConditionalWeakTable<PlanetLayer, LayerCache>();
         CompatManager.RegisterGuard(FeatureId.PlanetLongLatCache, longLatInt, GuardMode.StepAsideOnConflict);
@@ -116,6 +117,7 @@ internal static class PlanetLongLatCacheOpt
         if (__state.Reentered)
         {
             tlComputing = false;
+            __state.Reentered = false;
         }
         if (!__state.ShouldStore || __instance == null)
         {
@@ -138,18 +140,28 @@ internal static class PlanetLongLatCacheOpt
         }
     }
 
+    private static Exception? LongLatFinalizer(Exception? __exception, ref CallState __state)
+    {
+        if (__state.Reentered)
+        {
+            tlComputing = false;
+            __state.Reentered = false;
+            __state.ShouldStore = false;
+        }
+        return __exception;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void WriteSlot(ref Slot slot, int tileID, Vector2 value)
     {
-        int s0 = Interlocked.Increment(ref slot.Seq);
-        if ((s0 & 1) == 0)
+        int s0 = Volatile.Read(ref slot.Seq);
+        if ((s0 & 1) != 0 || Interlocked.CompareExchange(ref slot.Seq, s0 + 1, s0) != s0)
         {
-            Interlocked.Decrement(ref slot.Seq);
             return;
         }
         slot.TileId = tileID;
         slot.Value = value;
         Thread.MemoryBarrier();
-        Volatile.Write(ref slot.Seq, s0 + 1);
+        Volatile.Write(ref slot.Seq, s0 + 2);
     }
 }

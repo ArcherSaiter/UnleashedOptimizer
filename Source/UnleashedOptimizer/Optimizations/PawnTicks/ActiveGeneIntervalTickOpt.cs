@@ -58,7 +58,7 @@ internal static class ActiveGeneIntervalTickOpt
             geneTickInt,
             prefix: new HarmonyMethod(typeof(ActiveGeneIntervalTickOpt), nameof(GeneTrackerTickIntervalPrefix)) { priority = Priority.Normal });
 
-        CompatManager.RegisterGuard(FeatureId.ActiveGeneIntervalTick, geneTickInt, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch");
+        CompatManager.RegisterGuard(FeatureId.ActiveGeneIntervalTick, geneTickInt, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
         CompatManager.RegisterGuard(FeatureId.ActiveGeneIntervalTick, AccessTools.DeclaredMethod(typeof(Gene), nameof(Gene.TickInterval), new[] { typeof(int) }), GuardMode.StepAsideOnAnyForeignPatch);
 
         CompatManager.OnAuditCompleted += ResetClassification;

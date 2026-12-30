@@ -20,7 +20,7 @@ namespace UnleashedOptimizer.Optimizations.Managers;
 /// </summary>
 internal static class FastWildPlantAndVisualsOpt
 {
-    private const string WowgagPrefix = "wowgag.guiperformancepatch";
+    private const string WowgagPrefix = ReflectionUtil.WppOwnerPrefix;
     private const int SaturatedRegionCacheTicks = 600;
 
     private sealed class SpawnerState
@@ -177,11 +177,11 @@ internal static class FastWildPlantAndVisualsOpt
         int area = map.Area;
         if (area <= 0) return false;
 
-        int cellsPerCall = Mathf.CeilToInt(area * 0.0001f);
+        int cellsPerCall = Math.Min(area, Mathf.CeilToInt(area * 0.0001f) * factor);
         float plantDensityFactor = __instance.CurrentPlantDensityFactor;
         cacheWholeMapDesiredFn!(__instance);
 
-        int regrowPeriod = Mathf.CeilToInt(10000f) * factor;
+        const int regrowPeriod = 10000;
         float chanceFromDensity = __instance.CachedChanceFromDensity;
         bool anyIgnoreFert = haveAnyIgnoreFertFn!(__instance);
         FertilityGrid fertGrid = map.fertilityGrid;
@@ -217,10 +217,10 @@ internal static class FastWildPlantAndVisualsOpt
             if (anyIgnoreFert && c.GetTerrain(map).IsWater && baseDesired <= 0f) baseDesired = 0.1f;
             float desiredAtCell = Mathf.Min(baseDesired * (biome.plantDensity * plantDensityFactor * effFert), 1f);
 
-            desiredTmp += desiredAtCell * factor;
+            desiredTmp += desiredAtCell;
             if (fert > 0f)
             {
-                nonZeroFertTmp += factor;
+                nonZeroFertTmp++;
             }
 
             if (plantDensityFactor > 0f && (roof == null || goodCave))
@@ -237,7 +237,7 @@ internal static class FastWildPlantAndVisualsOpt
                 }
             }
 
-            cycleIdx += factor;
+            cycleIdx++;
         }
 
         CompatManager.RecordHit(FeatureId.FastWildPlantAndVisuals);
@@ -252,6 +252,7 @@ internal static class FastWildPlantAndVisualsOpt
         ref bool __result)
     {
         if (!CompatManager.IsActive(FeatureId.FastWildPlantAndVisuals)) return true;
+        if ((UnleashedOptimizerMod.Settings?.WildPlantSpawnerThrottleFactor ?? 5) <= 1) return true;
         if (cavePlants || DebugSettings.fastEcology || DebugSettings.fastEcologyRegrowRateOnly) return true;
 
         Map map = spawnerMapRef!(__instance);
@@ -283,6 +284,7 @@ internal static class FastWildPlantAndVisualsOpt
     {
         if (!__runOriginal || !__result) return;
         if (!CompatManager.IsActive(FeatureId.FastWildPlantAndVisuals)) return;
+        if ((UnleashedOptimizerMod.Settings?.WildPlantSpawnerThrottleFactor ?? 5) <= 1) return;
         if (cavePlants || DebugSettings.fastEcology || DebugSettings.fastEcologyRegrowRateOnly) return;
 
         Map map = spawnerMapRef!(__instance);

@@ -73,19 +73,23 @@ internal static class QuestAndTaleTickOpt
         MethodInfo rmExpired = AccessTools.DeclaredMethod(typeof(TaleManager), "RemoveExpiredTales")
             ?? throw new InvalidOperationException("TaleManager.RemoveExpiredTales not found.");
 
-        harmony.Patch(qmTick, prefix: new HarmonyMethod(typeof(QuestAndTaleTickOpt), nameof(QuestManagerTickPrefix)));
-        harmony.Patch(tmTick, prefix: new HarmonyMethod(typeof(QuestAndTaleTickOpt), nameof(TaleManagerTickPrefix)));
+        string baseId = FeatureRegistry.Get(FeatureId.QuestAndTaleTick).SubId;
+        var hQuest = new Harmony(baseId + ".quest");
+        hQuest.Patch(qmTick, prefix: new HarmonyMethod(typeof(QuestAndTaleTickOpt), nameof(QuestManagerTickPrefix)) { priority = Priority.Low });
+
+        var hTale = new Harmony(baseId + ".tale");
+        hTale.Patch(tmTick, prefix: new HarmonyMethod(typeof(QuestAndTaleTickOpt), nameof(TaleManagerTickPrefix)) { priority = Priority.Low });
 
         MethodInfo? newlyUsed = AccessTools.DeclaredMethod(typeof(Tale), nameof(Tale.Notify_NewlyUsed));
         if (newlyUsed != null)
         {
-            harmony.Patch(newlyUsed, postfix: new HarmonyMethod(typeof(QuestAndTaleTickOpt), nameof(OnTaleUsed)));
+            hTale.Patch(newlyUsed, postfix: new HarmonyMethod(typeof(QuestAndTaleTickOpt), nameof(OnTaleUsed)));
         }
 
-        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, qmTick, GuardMode.StepAsideOnConflict);
-        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, qTick, GuardMode.StepAsideOnAnyForeignPatch);
-        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, tmTick, GuardMode.StepAsideOnConflict);
-        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, rmExpired, GuardMode.StepAsideOnAnyForeignPatch);
+        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, qmTick, GuardMode.StepAsideOnTranspilerOrLowerPrefix, subHarmony: hQuest);
+        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, qTick, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hQuest);
+        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, tmTick, GuardMode.StepAsideOnTranspilerOrLowerPrefix, subHarmony: hTale);
+        CompatManager.RegisterGuard(FeatureId.QuestAndTaleTick, rmExpired, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hTale);
     }
 
     private static void OnTaleUsed()

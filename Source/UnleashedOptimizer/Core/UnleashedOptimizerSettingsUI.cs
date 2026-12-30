@@ -271,6 +271,42 @@ internal static class UnleashedOptimizerSettingsUI
                     1,
                     250);
             }
+            else if (meta.Id == FeatureId.FastThoughtOpinionOffset && settings.FastThoughtOpinionOffset)
+            {
+                DrawIndentSlider(
+                    listing,
+                    "UO_Set_OpinionCacheTicks".Translate(settings.OpinionCacheTicks),
+                    ref settings.OpinionCacheTicks,
+                    1,
+                    180);
+            }
+            else if (meta.Id == FeatureId.SmartPawnCadence && settings.SmartPawnCadence)
+            {
+                DrawIndentSlider(
+                    listing,
+                    "UO_Set_CalmPawnTickRate".Translate(settings.CalmPawnTickRate),
+                    ref settings.CalmPawnTickRate,
+                    1,
+                    30);
+                DrawIndentSlider(
+                    listing,
+                    "UO_Set_SleepingPawnTickRate".Translate(settings.SleepingPawnTickRate),
+                    ref settings.SleepingPawnTickRate,
+                    1,
+                    60);
+                DrawIndentSlider(
+                    listing,
+                    "UO_Set_WildAnimalTickRate".Translate(settings.WildAnimalTickRate),
+                    ref settings.WildAnimalTickRate,
+                    15,
+                    90);
+                DrawIndentSlider(
+                    listing,
+                    "UO_Set_WorldPawnIntervalRate".Translate(settings.WorldPawnIntervalRate),
+                    ref settings.WorldPawnIntervalRate,
+                    15,
+                    120);
+            }
             else if (meta.Id == FeatureId.FastIdleWorkSearch && settings.FastIdleWorkSearch)
             {
                 DrawIndentSlider(

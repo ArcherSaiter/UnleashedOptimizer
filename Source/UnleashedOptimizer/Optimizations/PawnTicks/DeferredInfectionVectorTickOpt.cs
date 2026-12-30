@@ -52,7 +52,7 @@ internal static class DeferredInfectionVectorTickOpt
         PatchFlushPrefix(harmony, AccessTools.PropertyGetter(typeof(Pawn_InfectionVectorTracker), nameof(Pawn_InfectionVectorTracker.Pathways)), nameof(FlushPrefix));
         PatchFlushPrefix(harmony, AccessTools.DeclaredMethod(typeof(Pawn_InfectionVectorTracker), nameof(Pawn_InfectionVectorTracker.ExposeData)), nameof(FlushOnSavePrefix));
 
-        CompatManager.RegisterGuard(FeatureId.DeferredInfectionVectorTick, infTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch");
+        CompatManager.RegisterGuard(FeatureId.DeferredInfectionVectorTick, infTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
         CompatManager.RegisterGuard(
             FeatureId.DeferredInfectionVectorTick,
             AccessTools.DeclaredMethod(typeof(InfectionPathway), nameof(InfectionPathway.TickInterval), new[] { typeof(int) }),

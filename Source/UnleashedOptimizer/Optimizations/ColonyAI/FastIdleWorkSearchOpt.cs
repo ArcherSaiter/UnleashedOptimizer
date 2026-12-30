@@ -79,9 +79,14 @@ internal static class FastIdleWorkSearchOpt
             var hWork = new Harmony(baseId + ".workcooldown");
             hWork.Patch(
                 mWorkIssue,
-                prefix: new HarmonyMethod(typeof(FastIdleWorkSearchOpt), nameof(TryIssueJobPackagePrefix)) { priority = Priority.High },
+                prefix: new HarmonyMethod(typeof(FastIdleWorkSearchOpt), nameof(TryIssueJobPackagePrefix)) { priority = Priority.Low },
                 postfix: new HarmonyMethod(typeof(FastIdleWorkSearchOpt), nameof(TryIssueJobPackagePostfix)) { priority = Priority.Last });
-            CompatManager.RegisterGuard(FeatureId.FastIdleWorkSearch, mWorkIssue, GuardMode.StepAsideOnSkippingPrefix, subHarmony: hWork);
+            CompatManager.RegisterGuard(
+                FeatureId.FastIdleWorkSearch,
+                mWorkIssue,
+                GuardMode.StepAsideOnLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hWork);
         }
 
         // Instant wakeup event hooks (lightweight postfixes on work creation & pawn work/schedule mutations)
@@ -114,8 +119,13 @@ internal static class FastIdleWorkSearchOpt
         if (mWaitAuto != null)
         {
             var hWait = new Harmony(baseId + ".waitautoattack");
-            hWait.Patch(mWaitAuto, prefix: new HarmonyMethod(typeof(FastIdleWorkSearchOpt), nameof(WaitCheckForAutoAttackPrefix)));
-            CompatManager.RegisterGuard(FeatureId.FastIdleWorkSearch, mWaitAuto, GuardMode.StepAsideOnConflict, subHarmony: hWait);
+            hWait.Patch(mWaitAuto, prefix: new HarmonyMethod(typeof(FastIdleWorkSearchOpt), nameof(WaitCheckForAutoAttackPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastIdleWorkSearch,
+                mWaitAuto,
+                GuardMode.StepAsideOnLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hWait);
         }
 
         GameLifecycleHooks.OnSessionReset += OnGlobalWorkEvent;
@@ -259,7 +269,7 @@ internal static class FastIdleWorkSearchOpt
 
         try
         {
-            int maxCd = UnleashedOptimizerMod.Settings?.IdleWorkSearchCooldownTicks ?? 150;
+            int maxCd = UnleashedOptimizerMod.Settings?.IdleWorkSearchCooldownTicks ?? 180;
             if (maxCd <= 0
                 || __instance.emergency
                 || pawn == null
@@ -343,7 +353,7 @@ internal static class FastIdleWorkSearchOpt
             }
 
             int empty = Math.Min(Volatile.Read(ref st.ConsecutiveEmpty) + 1, 3);
-            int baseCd = Math.Clamp(UnleashedOptimizerMod.Settings?.IdleWorkSearchCooldownTicks ?? 150, 30, 600);
+            int baseCd = Math.Clamp(UnleashedOptimizerMod.Settings?.IdleWorkSearchCooldownTicks ?? 180, 30, 600);
             int cd = empty <= 1 ? Math.Max(30, baseCd / 2) : baseCd;
 
             st.LastMap = __state.Map;
@@ -371,7 +381,7 @@ internal static class FastIdleWorkSearchOpt
         try
         {
             Pawn? pawn = __instance.pawn;
-            if (pawn == null || !pawn.Spawned || pawn.Drafted || pawn.Faction != Faction.OfPlayer)
+            if (pawn == null || !pawn.Spawned || pawn.Drafted || pawn.InMentalState || pawn.IsBurning() || pawn.Faction != Faction.OfPlayer)
             {
                 return true;
             }

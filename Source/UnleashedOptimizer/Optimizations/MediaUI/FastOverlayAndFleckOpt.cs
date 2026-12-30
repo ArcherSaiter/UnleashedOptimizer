@@ -51,7 +51,7 @@ internal static class FastOverlayAndFleckOpt
     // --- SkyManager ---
     private sealed class SkyCache
     {
-        public Map? LastCurrentMap;
+        public bool WasCurrentMap;
         public int LastTick = -1;
         public WeatherDef? LastCurWeather;
         public WeatherDef? LastLastWeather;
@@ -61,6 +61,7 @@ internal static class FastOverlayAndFleckOpt
 
     private static AccessTools.FieldRef<SkyManager, Map>? skyMapRef;
     private static readonly ConditionalWeakTable<SkyManager, SkyCache> SkyCaches = new();
+    private static int lastSkyMapId = -1;
 
     // --- CellBoolDrawer ---
     private static AccessTools.FieldRef<CellBoolDrawer, List<Mesh>>? cbMeshesRef;
@@ -104,9 +105,20 @@ internal static class FastOverlayAndFleckOpt
             && renderRechargineFn != null && renderForbiddenAtomizerFn != null)
         {
             var hOverlay = new Harmony(baseId + ".overlay");
-            PatchTarget(hOverlay,
-                AccessTools.DeclaredMethod(typeof(OverlayDrawer), nameof(OverlayDrawer.DrawAllOverlays)),
-                nameof(DrawAllOverlaysPrefix));
+            MethodInfo? mDrawOverlays = AccessTools.DeclaredMethod(typeof(OverlayDrawer), nameof(OverlayDrawer.DrawAllOverlays));
+            PatchTarget(hOverlay, mDrawOverlays, nameof(DrawAllOverlaysPrefix));
+
+            if (mDrawOverlays != null)
+            {
+                var hEmpty = new Harmony(baseId + ".overlay_empty");
+                hEmpty.Patch(mDrawOverlays, prefix: new HarmonyMethod(typeof(FastOverlayAndFleckOpt), nameof(DrawAllOverlaysEmptyPrefix)) { priority = Priority.Low });
+                CompatManager.RegisterGuard(
+                    FeatureId.FastOverlayAndFleck,
+                    mDrawOverlays,
+                    GuardMode.StepAsideOnLowerPrefix,
+                    allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                    subHarmony: hEmpty);
+            }
         }
 
         // Sub-patch B: FleckSystemBase<FleckStatic / FleckThrown / FleckSplash> empty fast skips
@@ -181,9 +193,29 @@ internal static class FastOverlayAndFleckOpt
         thrownDefsPrewarmed = false;
         splashDefsPrewarmed = false;
         SkyCaches.Clear();
+        lastSkyMapId = -1;
     }
 
     // --- Sub-patch A: OverlayDrawer ---
+
+    private static bool DrawAllOverlaysEmptyPrefix(OverlayDrawer __instance)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastOverlayAndFleck)) return true;
+
+        if (WorldComponent_GravshipController.CutsceneInProgress)
+        {
+            CompatManager.RecordSkip(FeatureId.FastOverlayAndFleck);
+            return false;
+        }
+
+        if (overlayHandlesRef!(__instance).Count == 0 && overlaysToDrawRef!(__instance).Count == 0)
+        {
+            CompatManager.RecordSkip(FeatureId.FastOverlayAndFleck);
+            return false;
+        }
+
+        return true;
+    }
 
     private static bool DrawAllOverlaysPrefix(OverlayDrawer __instance)
     {
@@ -425,6 +457,8 @@ internal static class FastOverlayAndFleckOpt
 
         Map map = skyMapRef!(__instance);
         Map? curMap = Find.CurrentMap;
+        bool isCurMap = ReferenceEquals(map, curMap);
+        int mapId = map.uniqueID;
         int tick = Find.TickManager.TicksGame;
         WeatherManager wm = map.weatherManager;
         GameConditionManager gcm = map.gameConditionManager;
@@ -432,7 +466,9 @@ internal static class FastOverlayAndFleckOpt
         int parentCondCount = gcm.Parent != null ? gcm.Parent.ActiveConditions.Count : 0;
 
         SkyCache cache = SkyCaches.GetOrCreateValue(__instance);
-        if (ReferenceEquals(curMap, cache.LastCurrentMap)
+        bool shaderMatches = !isCurMap || lastSkyMapId == mapId;
+        if (shaderMatches
+            && cache.WasCurrentMap == isCurMap
             && tick == cache.LastTick
             && ReferenceEquals(wm.curWeather, cache.LastCurWeather)
             && ReferenceEquals(wm.lastWeather, cache.LastLastWeather)
@@ -445,7 +481,11 @@ internal static class FastOverlayAndFleckOpt
             return false;
         }
 
-        cache.LastCurrentMap = curMap;
+        if (isCurMap)
+        {
+            lastSkyMapId = mapId;
+        }
+        cache.WasCurrentMap = isCurMap;
         cache.LastTick = tick;
         cache.LastCurWeather = wm.curWeather;
         cache.LastLastWeather = wm.lastWeather;

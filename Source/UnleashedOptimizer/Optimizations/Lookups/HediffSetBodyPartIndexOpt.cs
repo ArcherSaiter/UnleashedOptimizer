@@ -26,9 +26,21 @@ internal static class HediffSetBodyPartIndexOpt
         PatchWithGuard(hParts, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.GetMissingPartFor), new[] { typeof(BodyPartRecord) }), nameof(GetMissingPartForPrefix));
         PatchWithGuard(hParts, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.HasDirectlyAddedPartFor), new[] { typeof(BodyPartRecord) }), nameof(HasDirectlyAddedPartForPrefix));
         PatchWithGuard(hParts, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.GetDirectlyAddedPartFor), new[] { typeof(BodyPartRecord) }), nameof(GetDirectlyAddedPartForPrefix));
-        PatchWithGuard(hParts, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.PartOrAnyAncestorHasDirectlyAddedParts), new[] { typeof(BodyPartRecord) }), nameof(PartOrAncestorAddedPrefix));
         PatchWithGuard(hParts, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.AncestorHasDirectlyAddedParts), new[] { typeof(BodyPartRecord) }), nameof(AncestorAddedPrefix));
         PatchWithGuard(hParts, AccessTools.DeclaredMethod(typeof(HediffSet), "CacheMissingPartsCommonAncestors"), nameof(CacheMissingCommonAncestorsPrefix));
+
+        MethodInfo? partOrAnc = AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.PartOrAnyAncestorHasDirectlyAddedParts), new[] { typeof(BodyPartRecord) });
+        if (partOrAnc != null)
+        {
+            var hPartOrAnc = new Harmony(baseId + ".partorancestor");
+            hPartOrAnc.Patch(partOrAnc, prefix: new HarmonyMethod(typeof(HediffSetBodyPartIndexOpt), nameof(PartOrAncestorAddedPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.HediffSetBodyPartIndex,
+                partOrAnc,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hPartOrAnc);
+        }
 
         // Sub-harmony 2: PartIsMissing (isolated so WOWGAG GppBodyParts only supersedes this sub-patch)
         MethodInfo? partIsMissing = AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.PartIsMissing), new[] { typeof(BodyPartRecord) });

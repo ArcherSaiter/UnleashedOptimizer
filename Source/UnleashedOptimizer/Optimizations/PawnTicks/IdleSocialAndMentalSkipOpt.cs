@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using RimWorld;
@@ -18,6 +19,7 @@ internal static class IdleSocialAndMentalSkipOpt
     private static AccessTools.FieldRef<MentalBreaker, int>? breakerCooldownRef;
 
     private static AccessTools.FieldRef<Pawn_RelationsTracker, Pawn>? relationsPawnRef;
+    private static AccessTools.FieldRef<Pawn_RelationsTracker, List<DirectPawnRelation>>? relationsDirectRef;
     private static Action<Pawn_RelationsTracker, int>? tickMarriageFn;
     private static Action<Pawn_RelationsTracker, int>? tickBondFn;
 
@@ -37,8 +39,8 @@ internal static class IdleSocialAndMentalSkipOpt
         if (interactTick != null)
         {
             var hInt = new Harmony(baseId + ".interactions");
-            hInt.Patch(interactTick, prefix: new HarmonyMethod(typeof(IdleSocialAndMentalSkipOpt), nameof(InteractionsPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdleSocialAndMentalSkip, interactTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hInt);
+            hInt.Patch(interactTick, prefix: new HarmonyMethod(typeof(IdleSocialAndMentalSkipOpt), nameof(InteractionsPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(FeatureId.IdleSocialAndMentalSkip, interactTick, GuardMode.StepAsideOnTranspilerOrLowerPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hInt);
         }
 
         // Sub-patch B: MentalBreaker
@@ -51,13 +53,14 @@ internal static class IdleSocialAndMentalSkipOpt
         if (breakerTick != null)
         {
             var hMb = new Harmony(baseId + ".mentalbreaker");
-            hMb.Patch(breakerTick, prefix: new HarmonyMethod(typeof(IdleSocialAndMentalSkipOpt), nameof(MentalBreakerPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdleSocialAndMentalSkip, breakerTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hMb);
+            hMb.Patch(breakerTick, prefix: new HarmonyMethod(typeof(IdleSocialAndMentalSkipOpt), nameof(MentalBreakerPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(FeatureId.IdleSocialAndMentalSkip, breakerTick, GuardMode.StepAsideOnTranspilerOrLowerPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hMb);
         }
 
         // Sub-patch C: Pawn_RelationsTracker
         relationsPawnRef = ReflectionUtil.TryFieldRef<Pawn_RelationsTracker, Pawn>("pawn")
             ?? throw new InvalidOperationException("Pawn_RelationsTracker.pawn not found.");
+        relationsDirectRef = ReflectionUtil.TryFieldRef<Pawn_RelationsTracker, List<DirectPawnRelation>>("directRelations");
         MethodInfo? mMarriage = AccessTools.DeclaredMethod(typeof(Pawn_RelationsTracker), "Tick_CheckStartMarriageCeremony", new[] { typeof(int) });
         MethodInfo? mBond = AccessTools.DeclaredMethod(typeof(Pawn_RelationsTracker), "Tick_CheckDevelopBondRelation", new[] { typeof(int) });
         MethodInfo? relTick = AccessTools.DeclaredMethod(typeof(Pawn_RelationsTracker), nameof(Pawn_RelationsTracker.RelationsTrackerTickInterval), new[] { typeof(int) });
@@ -68,8 +71,8 @@ internal static class IdleSocialAndMentalSkipOpt
             tickBondFn = (Action<Pawn_RelationsTracker, int>)mBond.CreateDelegate(typeof(Action<Pawn_RelationsTracker, int>));
 
             var hRel = new Harmony(baseId + ".relationsbond");
-            hRel.Patch(relTick, prefix: new HarmonyMethod(typeof(IdleSocialAndMentalSkipOpt), nameof(RelationsPrefix)));
-            CompatManager.RegisterGuard(FeatureId.IdleSocialAndMentalSkip, relTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hRel);
+            hRel.Patch(relTick, prefix: new HarmonyMethod(typeof(IdleSocialAndMentalSkipOpt), nameof(RelationsPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(FeatureId.IdleSocialAndMentalSkip, relTick, GuardMode.StepAsideOnTranspilerOrLowerPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hRel);
         }
     }
 
@@ -151,7 +154,8 @@ internal static class IdleSocialAndMentalSkipOpt
 
             if (!pawn.RaceProps.Animal)
             {
-                if (pawn.IsHashIntervalTick(1017, delta))
+                if (pawn.IsHashIntervalTick(1017, delta)
+                    && (relationsDirectRef == null || relationsDirectRef(__instance).Count > 0))
                 {
                     CompatManager.RecordHit(FeatureId.IdleSocialAndMentalSkip);
                     tickMarriageFn!(__instance, delta);
@@ -163,7 +167,9 @@ internal static class IdleSocialAndMentalSkipOpt
             }
             else
             {
-                if (pawn.IsHashIntervalTick(2500, delta))
+                if (pawn.Faction == Faction.OfPlayer
+                    && pawn.playerSettings?.RespectedMaster != null
+                    && pawn.IsHashIntervalTick(2500, delta))
                 {
                     CompatManager.RecordHit(FeatureId.IdleSocialAndMentalSkip);
                     tickBondFn!(__instance, delta);

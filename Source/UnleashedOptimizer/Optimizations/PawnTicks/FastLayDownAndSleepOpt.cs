@@ -73,8 +73,13 @@ internal static class FastLayDownAndSleepOpt
         if (mBedUsable != null)
         {
             var hBed = new Harmony(baseId + ".bedusable");
-            hBed.Patch(mBedUsable, prefix: new HarmonyMethod(typeof(FastLayDownAndSleepOpt), nameof(BedNoLongerUsablePrefix)));
-            CompatManager.RegisterGuard(FeatureId.FastLayDownAndSleep, mBedUsable, GuardMode.StepAsideOnConflict, subHarmony: hBed);
+            hBed.Patch(mBedUsable, prefix: new HarmonyMethod(typeof(FastLayDownAndSleepOpt), nameof(BedNoLongerUsablePrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastLayDownAndSleep,
+                mBedUsable,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hBed);
             CompatManager.RegisterGuard(
                 FeatureId.FastLayDownAndSleep,
                 AccessTools.DeclaredMethod(typeof(RestUtility), nameof(RestUtility.CanUseBedNow)),
@@ -82,22 +87,30 @@ internal static class FastLayDownAndSleepOpt
                 subHarmony: hBed);
         }
 
-        // Sub-patch C: Zero-comfort-need early exit on GainComfortFromCell/Thing
+        // Sub-patch C: Zero-comfort-need early exit on GainComfortFromCell/Thing (split sub-harmonies)
         MethodInfo? mComfCell = AccessTools.DeclaredMethod(typeof(PawnUtility), nameof(PawnUtility.GainComfortFromCellIfPossible), new[] { typeof(Pawn), typeof(int), typeof(bool) });
         MethodInfo? mComfThing = AccessTools.DeclaredMethod(typeof(PawnUtility), nameof(PawnUtility.GainComfortFromThingIfPossible), new[] { typeof(Pawn), typeof(Thing), typeof(int) });
-        if (mComfCell != null || mComfThing != null)
+        if (mComfCell != null)
         {
-            var hComf = new Harmony(baseId + ".comfort");
-            if (mComfCell != null)
-            {
-                hComf.Patch(mComfCell, prefix: new HarmonyMethod(typeof(FastLayDownAndSleepOpt), nameof(GainComfortPrefix)));
-                CompatManager.RegisterGuard(FeatureId.FastLayDownAndSleep, mComfCell, GuardMode.StepAsideOnConflict, subHarmony: hComf);
-            }
-            if (mComfThing != null)
-            {
-                hComf.Patch(mComfThing, prefix: new HarmonyMethod(typeof(FastLayDownAndSleepOpt), nameof(GainComfortPrefix)));
-                CompatManager.RegisterGuard(FeatureId.FastLayDownAndSleep, mComfThing, GuardMode.StepAsideOnConflict, subHarmony: hComf);
-            }
+            var hComfCell = new Harmony(baseId + ".comfortcell");
+            hComfCell.Patch(mComfCell, prefix: new HarmonyMethod(typeof(FastLayDownAndSleepOpt), nameof(GainComfortPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastLayDownAndSleep,
+                mComfCell,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hComfCell);
+        }
+        if (mComfThing != null)
+        {
+            var hComfThing = new Harmony(baseId + ".comfortthing");
+            hComfThing.Patch(mComfThing, prefix: new HarmonyMethod(typeof(FastLayDownAndSleepOpt), nameof(GainComfortPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastLayDownAndSleep,
+                mComfThing,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hComfThing);
         }
 
         CompatManager.OnAuditCompleted += BedHasRestStatCache.Clear;

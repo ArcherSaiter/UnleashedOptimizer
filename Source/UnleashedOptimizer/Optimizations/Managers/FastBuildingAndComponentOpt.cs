@@ -33,12 +33,27 @@ internal static class FastBuildingAndComponentOpt
     private static AccessTools.FieldRef<List<Building>>? groupResultRef;
 
     private static readonly ConcurrentDictionary<Type, bool> GameCompHasActiveTick = new();
+    private static readonly ConcurrentDictionary<Type, bool> GameCompHasActiveUpdate = new();
+    private static readonly ConcurrentDictionary<Type, bool> GameCompHasActiveOnGUI = new();
     private static AccessTools.FieldRef<List<GameComponent>, int>? gcListVerRef;
     private static List<GameComponent>? cachedGcListRef;
     private static int cachedGcVer = -1;
     private static int cachedGcCount = -1;
     private static int cachedGcEpoch = -1;
     private static GameComponent[] cachedActiveGameComps = Array.Empty<GameComponent>();
+
+    private static List<GameComponent>? cachedGcUpdateListRef;
+    private static int cachedGcUpdateVer = -1;
+    private static int cachedGcUpdateCount = -1;
+    private static int cachedGcUpdateEpoch = -1;
+    private static GameComponent[] cachedActiveUpdateComps = Array.Empty<GameComponent>();
+
+    private static List<GameComponent>? cachedGcGuiListRef;
+    private static int cachedGcGuiVer = -1;
+    private static int cachedGcGuiCount = -1;
+    private static int cachedGcGuiEpoch = -1;
+    private static GameComponent[] cachedActiveGuiComps = Array.Empty<GameComponent>();
+
     private static int gcPolicyEpoch = 1;
 
     private static AccessTools.FieldRef<KidnappedPawnsTracker, List<Pawn>>? kidnappedPawnsRef;
@@ -70,13 +85,54 @@ internal static class FastBuildingAndComponentOpt
         if (mGcTick != null)
         {
             var hGc = new Harmony(baseId + ".gamecomp");
-            hGc.Patch(mGcTick, prefix: new HarmonyMethod(typeof(FastBuildingAndComponentOpt), nameof(GameComponentTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.FastBuildingAndComponent, mGcTick, GuardMode.StepAsideOnConflict, subHarmony: hGc);
+            hGc.Patch(mGcTick, prefix: new HarmonyMethod(typeof(FastBuildingAndComponentOpt), nameof(GameComponentTickPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastBuildingAndComponent,
+                mGcTick,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hGc);
             CompatManager.RegisterGuard(
                 FeatureId.FastBuildingAndComponent,
                 AccessTools.DeclaredMethod(typeof(GameComponent), nameof(GameComponent.GameComponentTick)),
                 GuardMode.StepAsideOnAnyForeignPatch,
                 subHarmony: hGc);
+        }
+
+        MethodInfo? mGcUpdate = AccessTools.DeclaredMethod(typeof(GameComponentUtility), nameof(GameComponentUtility.GameComponentUpdate));
+        if (mGcUpdate != null)
+        {
+            var hGcUpd = new Harmony(baseId + ".gamecompupdate");
+            hGcUpd.Patch(mGcUpdate, prefix: new HarmonyMethod(typeof(FastBuildingAndComponentOpt), nameof(GameComponentUpdatePrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastBuildingAndComponent,
+                mGcUpdate,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hGcUpd);
+            CompatManager.RegisterGuard(
+                FeatureId.FastBuildingAndComponent,
+                AccessTools.DeclaredMethod(typeof(GameComponent), nameof(GameComponent.GameComponentUpdate)),
+                GuardMode.StepAsideOnAnyForeignPatch,
+                subHarmony: hGcUpd);
+        }
+
+        MethodInfo? mGcGui = AccessTools.DeclaredMethod(typeof(GameComponentUtility), nameof(GameComponentUtility.GameComponentOnGUI));
+        if (mGcGui != null)
+        {
+            var hGcGui = new Harmony(baseId + ".gamecompgui");
+            hGcGui.Patch(mGcGui, prefix: new HarmonyMethod(typeof(FastBuildingAndComponentOpt), nameof(GameComponentOnGUIPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastBuildingAndComponent,
+                mGcGui,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hGcGui);
+            CompatManager.RegisterGuard(
+                FeatureId.FastBuildingAndComponent,
+                AccessTools.DeclaredMethod(typeof(GameComponent), nameof(GameComponent.GameComponentOnGUI)),
+                GuardMode.StepAsideOnAnyForeignPatch,
+                subHarmony: hGcGui);
         }
 
         // Sub-patch C: KidnappedPawnsTracker.KidnappedPawnsTrackerTick empty skip
@@ -107,6 +163,8 @@ internal static class FastBuildingAndComponentOpt
     private static void ResetGameComponentPolicy()
     {
         GameCompHasActiveTick.Clear();
+        GameCompHasActiveUpdate.Clear();
+        GameCompHasActiveOnGUI.Clear();
         Interlocked.Increment(ref gcPolicyEpoch);
     }
 
@@ -117,6 +175,16 @@ internal static class FastBuildingAndComponentOpt
         cachedGcCount = -1;
         cachedGcEpoch = -1;
         cachedActiveGameComps = Array.Empty<GameComponent>();
+        cachedGcUpdateListRef = null;
+        cachedGcUpdateVer = -1;
+        cachedGcUpdateCount = -1;
+        cachedGcUpdateEpoch = -1;
+        cachedActiveUpdateComps = Array.Empty<GameComponent>();
+        cachedGcGuiListRef = null;
+        cachedGcGuiVer = -1;
+        cachedGcGuiCount = -1;
+        cachedGcGuiEpoch = -1;
+        cachedActiveGuiComps = Array.Empty<GameComponent>();
         ResetGameComponentPolicy();
     }
 
@@ -307,6 +375,44 @@ internal static class FastBuildingAndComponentOpt
         return computed;
     }
 
+    private static bool CheckGameCompUpdateActive(Type t)
+    {
+        if (GameCompHasActiveUpdate.TryGetValue(t, out bool active))
+        {
+            return active;
+        }
+        bool computed = ReflectionUtil.IsMethodOverridden(t, typeof(GameComponent), nameof(GameComponent.GameComponentUpdate), Type.EmptyTypes);
+        if (!computed)
+        {
+            MethodInfo? m = AccessTools.Method(t, nameof(GameComponent.GameComponentUpdate), Type.EmptyTypes);
+            if (m != null && ReflectionUtil.HasForeignPatch(m))
+            {
+                computed = true;
+            }
+        }
+        GameCompHasActiveUpdate[t] = computed;
+        return computed;
+    }
+
+    private static bool CheckGameCompOnGUIActive(Type t)
+    {
+        if (GameCompHasActiveOnGUI.TryGetValue(t, out bool active))
+        {
+            return active;
+        }
+        bool computed = ReflectionUtil.IsMethodOverridden(t, typeof(GameComponent), nameof(GameComponent.GameComponentOnGUI), Type.EmptyTypes);
+        if (!computed)
+        {
+            MethodInfo? m = AccessTools.Method(t, nameof(GameComponent.GameComponentOnGUI), Type.EmptyTypes);
+            if (m != null && ReflectionUtil.HasForeignPatch(m))
+            {
+                computed = true;
+            }
+        }
+        GameCompHasActiveOnGUI[t] = computed;
+        return computed;
+    }
+
     private static bool GameComponentTickPrefix()
     {
         if (!CompatManager.IsActive(FeatureId.FastBuildingAndComponent))
@@ -369,6 +475,132 @@ internal static class FastBuildingAndComponentOpt
             {
                 CompatManager.RecordHit(FeatureId.FastBuildingAndComponent);
             }
+            return false;
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastBuildingAndComponent, ex);
+            return true;
+        }
+    }
+
+    private static bool GameComponentUpdatePrefix()
+    {
+        if (!CompatManager.IsActive(FeatureId.FastBuildingAndComponent))
+        {
+            return true;
+        }
+
+        try
+        {
+            Game? game = Current.Game;
+            if (game == null)
+            {
+                return true;
+            }
+
+            List<GameComponent> components = game.components;
+            int ver = gcListVerRef!(components);
+            int count = components.Count;
+            int epoch = Volatile.Read(ref gcPolicyEpoch);
+
+            if (!ReferenceEquals(cachedGcUpdateListRef, components)
+                || cachedGcUpdateVer != ver
+                || cachedGcUpdateCount != count
+                || cachedGcUpdateEpoch != epoch)
+            {
+                var list = new List<GameComponent>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    GameComponent gc = components[i];
+                    if (gc != null && CheckGameCompUpdateActive(gc.GetType()))
+                    {
+                        list.Add(gc);
+                    }
+                }
+                cachedActiveUpdateComps = list.ToArray();
+                cachedGcUpdateListRef = components;
+                cachedGcUpdateVer = ver;
+                cachedGcUpdateCount = count;
+                cachedGcUpdateEpoch = epoch;
+            }
+
+            GameComponent[] active = cachedActiveUpdateComps;
+            for (int i = 0; i < active.Length; i++)
+            {
+                try
+                {
+                    active[i].GameComponentUpdate();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex.ToString());
+                }
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastBuildingAndComponent, ex);
+            return true;
+        }
+    }
+
+    private static bool GameComponentOnGUIPrefix()
+    {
+        if (!CompatManager.IsActive(FeatureId.FastBuildingAndComponent))
+        {
+            return true;
+        }
+
+        try
+        {
+            Game? game = Current.Game;
+            if (game == null)
+            {
+                return true;
+            }
+
+            List<GameComponent> components = game.components;
+            int ver = gcListVerRef!(components);
+            int count = components.Count;
+            int epoch = Volatile.Read(ref gcPolicyEpoch);
+
+            if (!ReferenceEquals(cachedGcGuiListRef, components)
+                || cachedGcGuiVer != ver
+                || cachedGcGuiCount != count
+                || cachedGcGuiEpoch != epoch)
+            {
+                var list = new List<GameComponent>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    GameComponent gc = components[i];
+                    if (gc != null && CheckGameCompOnGUIActive(gc.GetType()))
+                    {
+                        list.Add(gc);
+                    }
+                }
+                cachedActiveGuiComps = list.ToArray();
+                cachedGcGuiListRef = components;
+                cachedGcGuiVer = ver;
+                cachedGcGuiCount = count;
+                cachedGcGuiEpoch = epoch;
+            }
+
+            GameComponent[] active = cachedActiveGuiComps;
+            for (int i = 0; i < active.Length; i++)
+            {
+                try
+                {
+                    active[i].GameComponentOnGUI();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex.ToString());
+                }
+            }
+
             return false;
         }
         catch (Exception ex)

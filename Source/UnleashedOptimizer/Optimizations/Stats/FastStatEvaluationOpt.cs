@@ -64,7 +64,8 @@ internal static class FastStatEvaluationOpt
     private static readonly ConditionalWeakTable<Pawn_ApparelTracker, ApparelPlan> ApparelPlans = new();
 
     private static readonly ConcurrentDictionary<Type, byte> CompTypeFlags = new();
-    private static readonly ConcurrentDictionary<ThingDef, GearDefInfo> GearDefCache = new();
+    private static readonly object GearDefLock = new();
+    private static GearDefInfo?[] gearDefByIndex = Array.Empty<GearDefInfo?>();
 
     private static AccessTools.FieldRef<StatWorker, StatDef>? statFieldRef;
     private static AccessTools.FieldRef<List<Precept>, int>? preceptVersionRef;
@@ -130,13 +131,13 @@ internal static class FastStatEvaluationOpt
         {
             RefreshForeignFlags();
             CompTypeFlags.Clear();
-            GearDefCache.Clear();
+            Volatile.Write(ref gearDefByIndex, Array.Empty<GearDefInfo?>());
             Interlocked.Increment(ref planEpoch);
         };
         GameLifecycleHooks.OnSessionReset += () =>
         {
             CompTypeFlags.Clear();
-            GearDefCache.Clear();
+            Volatile.Write(ref gearDefByIndex, Array.Empty<GearDefInfo?>());
             Interlocked.Increment(ref planEpoch);
         };
     }
@@ -258,10 +259,45 @@ internal static class FastStatEvaluationOpt
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static GearDefInfo GetGearDefInfo(ThingDef def)
     {
-        return GearDefCache.GetOrAdd(def, static d =>
+        ushort idx = def.index;
+        GearDefInfo?[] arr = Volatile.Read(ref gearDefByIndex);
+        if (idx < arr.Length)
         {
+            GearDefInfo? cached = Volatile.Read(ref arr[idx]);
+            if (cached != null)
+            {
+                return cached;
+            }
+        }
+        return BuildAndCacheGearDefInfo(def, idx);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static GearDefInfo BuildAndCacheGearDefInfo(ThingDef def, ushort idx)
+    {
+        lock (GearDefLock)
+        {
+            GearDefInfo?[] arr = gearDefByIndex;
+            if (idx >= arr.Length)
+            {
+                int newLen = Math.Max(DefDatabase<ThingDef>.DefCount + 64, idx + 64);
+                var next = new GearDefInfo?[newLen];
+                if (arr.Length > 0)
+                {
+                    Array.Copy(arr, next, arr.Length);
+                }
+                Volatile.Write(ref gearDefByIndex, next);
+                arr = next;
+            }
+
+            GearDefInfo? existing = arr[idx];
+            if (existing != null)
+            {
+                return existing;
+            }
+
             Dictionary<StatDef, float>? map = null;
-            List<StatModifier>? eqOff = d.equippedStatOffsets;
+            List<StatModifier>? eqOff = def.equippedStatOffsets;
             if (eqOff != null && eqOff.Count > 0)
             {
                 map = new Dictionary<StatDef, float>(eqOff.Count);
@@ -277,7 +313,7 @@ internal static class FastStatEvaluationOpt
 
             bool defHasBladelink = false;
             int defCompCount = 0;
-            List<CompProperties>? comps = d.comps;
+            List<CompProperties>? comps = def.comps;
             if (comps != null)
             {
                 defCompCount = comps.Count;
@@ -292,14 +328,16 @@ internal static class FastStatEvaluationOpt
                 }
             }
 
-            return new GearDefInfo
+            var built = new GearDefInfo
             {
                 HasEquippedOffsets = map != null && map.Count > 0,
                 OffsetsByStat = map,
                 DefHasBladelinkComp = defHasBladelink,
                 DefCompCount = defCompCount
             };
-        });
+            Volatile.Write(ref arr[idx], built);
+            return built;
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

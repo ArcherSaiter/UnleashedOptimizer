@@ -33,7 +33,7 @@ internal static class FastJobFinalizeTickOpt
             finalizeTick,
             prefix: new HarmonyMethod(typeof(FastJobFinalizeTickOpt), nameof(FinalizeTickPrefix)) { priority = Priority.Normal });
 
-        CompatManager.RegisterGuard(FeatureId.FastJobFinalizeTick, finalizeTick, GuardMode.StepAsideOnSkippingPrefix, allowOwnerPrefix: "wowgag.guiperformancepatch");
+        CompatManager.RegisterGuard(FeatureId.FastJobFinalizeTick, finalizeTick, GuardMode.StepAsideOnSkippingPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
     }
 
     private static bool FinalizeTickPrefix(Pawn_JobTracker __instance)

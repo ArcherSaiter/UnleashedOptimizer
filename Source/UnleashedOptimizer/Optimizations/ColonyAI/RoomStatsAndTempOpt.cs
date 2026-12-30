@@ -152,7 +152,7 @@ internal static class RoomStatsAndTempOpt
             return true;
         }
 
-        int cooldown = UnleashedOptimizerMod.Settings?.RoomStatCooldownTicks ?? 0;
+        int cooldown = UnleashedOptimizerMod.Settings?.RoomStatCooldownTicks ?? 60;
         if (cooldown <= 0 || th == null)
         {
             return true;
@@ -198,7 +198,7 @@ internal static class RoomStatsAndTempOpt
             return;
         }
 
-        if ((UnleashedOptimizerMod.Settings?.RoomStatCooldownTicks ?? 0) <= 0)
+        if ((UnleashedOptimizerMod.Settings?.RoomStatCooldownTicks ?? 60) <= 0)
         {
             return;
         }

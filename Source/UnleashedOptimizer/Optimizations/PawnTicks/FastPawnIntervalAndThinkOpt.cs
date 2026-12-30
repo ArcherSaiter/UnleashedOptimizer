@@ -75,7 +75,7 @@ internal static class FastPawnIntervalAndThinkOpt
         {
             var hRope = new Harmony(baseId + ".roping");
             hRope.Patch(mRope, prefix: new HarmonyMethod(typeof(FastPawnIntervalAndThinkOpt), nameof(RopingTickPrefix)) { priority = Priority.Normal });
-            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mRope, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hRope);
+            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mRope, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hRope);
         }
 
         // Sub-patch B: AutoUndrafter.AutoUndraftTickInterval
@@ -87,7 +87,7 @@ internal static class FastPawnIntervalAndThinkOpt
         {
             var hUndraft = new Harmony(baseId + ".autoundraft");
             hUndraft.Patch(mUndraft, prefix: new HarmonyMethod(typeof(FastPawnIntervalAndThinkOpt), nameof(AutoUndraftPrefix)) { priority = Priority.Normal });
-            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mUndraft, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hUndraft);
+            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mUndraft, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hUndraft);
         }
 
         // Sub-patch C: Pawn_SurroundingsTracker.SurroundingsTrackerTickInterval
@@ -96,7 +96,7 @@ internal static class FastPawnIntervalAndThinkOpt
         {
             var hSurr = new Harmony(baseId + ".surroundings");
             hSurr.Patch(mSurr, prefix: new HarmonyMethod(typeof(FastPawnIntervalAndThinkOpt), nameof(SurroundingsPrefix)) { priority = Priority.Normal });
-            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mSurr, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hSurr);
+            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mSurr, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hSurr);
         }
 
         // Sub-patch D: InspirationHandler.InspirationHandlerTickInterval
@@ -110,7 +110,7 @@ internal static class FastPawnIntervalAndThinkOpt
         {
             var hInsp = new Harmony(baseId + ".inspiration");
             hInsp.Patch(mInsp, prefix: new HarmonyMethod(typeof(FastPawnIntervalAndThinkOpt), nameof(InspirationPrefix)) { priority = Priority.Normal });
-            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mInsp, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hInsp);
+            CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mInsp, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hInsp);
         }
 
         // Sub-patch E: GenLocalDate.DayTick(Thing) & GenLocalDate.DayPercent(Thing) per-Map same-tick cache
@@ -122,12 +122,12 @@ internal static class FastPawnIntervalAndThinkOpt
             if (mDayTick != null)
             {
                 hDate.Patch(mDayTick, prefix: new HarmonyMethod(typeof(FastPawnIntervalAndThinkOpt), nameof(DayTickThingPrefix)) { priority = Priority.Normal });
-                CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mDayTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hDate);
+                CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mDayTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hDate);
             }
             if (mDayPct != null)
             {
                 hDate.Patch(mDayPct, prefix: new HarmonyMethod(typeof(FastPawnIntervalAndThinkOpt), nameof(DayPercentThingPrefix)) { priority = Priority.Normal });
-                CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mDayPct, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hDate);
+                CompatManager.RegisterGuard(FeatureId.FastPawnIntervalAndThink, mDayPct, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hDate);
             }
         }
 

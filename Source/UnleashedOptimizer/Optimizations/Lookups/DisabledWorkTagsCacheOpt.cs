@@ -62,13 +62,18 @@ internal static class DisabledWorkTagsCacheOpt
         MethodInfo getWorkDisabled = AccessTools.DeclaredMethod(typeof(QuestUtility), nameof(QuestUtility.GetWorkDisabledQuestPart), new[] { typeof(Pawn) })
             ?? throw new InvalidOperationException("QuestUtility.GetWorkDisabledQuestPart not found.");
 
-        harmony.Patch(
+        string baseId = FeatureRegistry.Get(FeatureId.DisabledWorkTagsCache).SubId;
+        var hCombined = new Harmony(baseId + ".combined");
+        hCombined.Patch(
             combinedGetter,
-            prefix: new HarmonyMethod(typeof(DisabledWorkTagsCacheOpt), nameof(CombinedPrefix)),
-            postfix: new HarmonyMethod(typeof(DisabledWorkTagsCacheOpt), nameof(CombinedPostfix)));
-        harmony.Patch(
+            prefix: new HarmonyMethod(typeof(DisabledWorkTagsCacheOpt), nameof(CombinedPrefix)) { priority = Priority.Low },
+            postfix: new HarmonyMethod(typeof(DisabledWorkTagsCacheOpt), nameof(CombinedPostfix)),
+            finalizer: new HarmonyMethod(typeof(DisabledWorkTagsCacheOpt), nameof(CombinedFinalizer)));
+
+        var hQuestPart = new Harmony(baseId + ".questpart");
+        hQuestPart.Patch(
             getWorkDisabled,
-            prefix: new HarmonyMethod(typeof(DisabledWorkTagsCacheOpt), nameof(QuestPartPrefix)));
+            prefix: new HarmonyMethod(typeof(DisabledWorkTagsCacheOpt), nameof(QuestPartPrefix)) { priority = Priority.Low });
 
         // Invalidation observers (pure ObserveCoexist postfixes).
         PatchInvalidator(harmony, AccessTools.DeclaredMethod(typeof(Pawn), nameof(Pawn.Notify_DisabledWorkTypesChanged)), nameof(OnPawnDisabledChanged));
@@ -88,8 +93,8 @@ internal static class DisabledWorkTagsCacheOpt
 
         GameLifecycleHooks.OnSessionReset += ResetSession;
 
-        CompatManager.RegisterGuard(FeatureId.DisabledWorkTagsCache, combinedGetter, GuardMode.StepAsideOnConflict);
-        CompatManager.RegisterGuard(FeatureId.DisabledWorkTagsCache, getWorkDisabled, GuardMode.StepAsideOnConflict);
+        CompatManager.RegisterGuard(FeatureId.DisabledWorkTagsCache, combinedGetter, GuardMode.StepAsideOnTranspilerOrLowerPrefix, subHarmony: hCombined);
+        CompatManager.RegisterGuard(FeatureId.DisabledWorkTagsCache, getWorkDisabled, GuardMode.StepAsideOnTranspilerOrLowerPrefix, subHarmony: hQuestPart);
     }
 
     private static void PatchInvalidator(Harmony harmony, MethodInfo? target, string handlerName)
@@ -240,7 +245,7 @@ internal static class DisabledWorkTagsCacheOpt
         }
     }
 
-    private static void CombinedPostfix(Pawn __instance, WorkTags __result, bool __state)
+    private static void CombinedPostfix(Pawn __instance, WorkTags __result, ref bool __state)
     {
         if (!__state)
         {
@@ -248,6 +253,7 @@ internal static class DisabledWorkTagsCacheOpt
         }
 
         tlReentering = false;
+        __state = false;
         try
         {
             Holder holder = Cache.GetOrCreateValue(__instance);
@@ -280,6 +286,16 @@ internal static class DisabledWorkTagsCacheOpt
         {
             CompatManager.ReportRuntimeError(FeatureId.DisabledWorkTagsCache, ex);
         }
+    }
+
+    private static Exception? CombinedFinalizer(Exception? __exception, ref bool __state)
+    {
+        if (__state)
+        {
+            tlReentering = false;
+            __state = false;
+        }
+        return __exception;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

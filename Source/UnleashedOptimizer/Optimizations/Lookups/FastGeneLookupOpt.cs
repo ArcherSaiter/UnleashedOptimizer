@@ -19,6 +19,9 @@ internal static class FastGeneLookupOpt
         public int EndoVer;
         public int TotalCount;
         public int Epoch;
+        public int AgeYears;
+        public bool IsMutant;
+        public bool IsGhoul;
         public ulong BloomLo;
         public ulong BloomHi;
         public HashSet<GeneDef> ActiveDefs = null!;
@@ -97,6 +100,10 @@ internal static class FastGeneLookupOpt
         int endoVer = listVerRef!(endo);
         int totalCount = list.Count;
         int epoch = Volatile.Read(ref geneOverrideEpoch);
+        Pawn? pawn = tracker.pawn;
+        int ageYears = pawn?.ageTracker?.AgeBiologicalYears ?? 0;
+        bool isMutant = pawn != null && pawn.IsMutant;
+        bool isGhoul = pawn != null && pawn.IsGhoul;
 
         Holder holder = Cache.GetOrCreateValue(tracker);
         Snapshot? snap = Volatile.Read(ref holder.Current);
@@ -105,7 +112,10 @@ internal static class FastGeneLookupOpt
             && snap.XenoVer == xenoVer
             && snap.EndoVer == endoVer
             && snap.TotalCount == totalCount
-            && snap.Epoch == epoch)
+            && snap.Epoch == epoch
+            && snap.AgeYears == ageYears
+            && snap.IsMutant == isMutant
+            && snap.IsGhoul == isGhoul)
         {
             return snap;
         }
@@ -152,6 +162,9 @@ internal static class FastGeneLookupOpt
             EndoVer = endoVer,
             TotalCount = totalCount,
             Epoch = epoch,
+            AgeYears = ageYears,
+            IsMutant = isMutant,
+            IsGhoul = isGhoul,
             BloomLo = lo,
             BloomHi = hi,
             ActiveDefs = active,

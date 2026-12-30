@@ -24,7 +24,7 @@ namespace UnleashedOptimizer.Optimizations.MediaUI;
 /// </summary>
 internal static class FastMinorUIReadoutsOpt
 {
-    private const string WowgagPrefix = "wowgag.guiperformancepatch";
+    private const string WowgagPrefix = ReflectionUtil.WppOwnerPrefix;
 
     // --- DateReadout ---
     private static AccessTools.FieldRef<string?>? drDateStringRef;
@@ -113,7 +113,6 @@ internal static class FastMinorUIReadoutsOpt
     private static AccessTools.FieldRef<int>? mouseoverMsgIdxRef;
 
     private static AccessTools.FieldRef<LetterStack, List<Letter>>? lettersRef;
-    private static AccessTools.FieldRef<LetterStack, List<Letter>>? letterQueueRef;
     private static AccessTools.FieldRef<LetterStack, int>? mouseoverLetterIdxRef;
     private static AccessTools.FieldRef<LetterStack, float>? lastTopYRef;
 
@@ -246,13 +245,11 @@ internal static class FastMinorUIReadoutsOpt
         }
 
         lettersRef = ReflectionUtil.TryFieldRef<LetterStack, List<Letter>>("letters");
-        letterQueueRef = ReflectionUtil.TryFieldRef<LetterStack, List<Letter>>("letterQueue");
         mouseoverLetterIdxRef = ReflectionUtil.TryFieldRef<LetterStack, int>("mouseoverLetterIndex");
         lastTopYRef = ReflectionUtil.TryFieldRef<LetterStack, float>("lastTopYInt");
-        if (lettersRef != null && letterQueueRef != null && mouseoverLetterIdxRef != null && lastTopYRef != null)
+        if (lettersRef != null && mouseoverLetterIdxRef != null && lastTopYRef != null)
         {
             PatchTarget(hHud, AccessTools.DeclaredMethod(typeof(LetterStack), nameof(LetterStack.LettersOnGUI), new[] { typeof(float) }), nameof(LettersOnGUIPrefix), WowgagPrefix);
-            PatchTarget(hHud, AccessTools.DeclaredMethod(typeof(LetterStack), nameof(LetterStack.LetterStackTick)), nameof(LetterStackTickPrefix));
             PatchTarget(hHud, AccessTools.DeclaredMethod(typeof(LetterStack), nameof(LetterStack.LetterStackUpdate)), nameof(LetterStackUpdatePrefix));
         }
 
@@ -468,7 +465,7 @@ internal static class FastMinorUIReadoutsOpt
         if (map == null) return true;
 
         IntVec3 cell = UI.MouseCell();
-        int refreshTicks = UnleashedOptimizerMod.Settings?.MinorReadoutRefreshTicks ?? 10;
+        int refreshTicks = UnleashedOptimizerMod.Settings?.MinorReadoutRefreshTicks ?? 30;
         int ticks = Find.TickManager.TicksGame;
         int bucket = refreshTicks > 1 ? ticks / refreshTicks : ticks;
         int frame = Time.frameCount;
@@ -529,7 +526,7 @@ internal static class FastMinorUIReadoutsOpt
             return false;
         }
 
-        int refreshTicks = UnleashedOptimizerMod.Settings?.MinorReadoutRefreshTicks ?? 10;
+        int refreshTicks = UnleashedOptimizerMod.Settings?.MinorReadoutRefreshTicks ?? 30;
         int ticks = Find.TickManager.TicksGame;
         int bucket = refreshTicks > 1 ? ticks / refreshTicks : ticks;
         int frame = Time.frameCount;
@@ -1032,18 +1029,6 @@ internal static class FastMinorUIReadoutsOpt
         if (CompatManager.IsActive(FeatureId.FastMinorUIReadouts) && lettersRef!(__instance).Count == 0)
         {
             lastTopYRef!(__instance) = baseY;
-            CompatManager.RecordSkip(FeatureId.FastMinorUIReadouts);
-            return false;
-        }
-        return true;
-    }
-
-    private static bool LetterStackTickPrefix(LetterStack __instance)
-    {
-        if (CompatManager.IsActive(FeatureId.FastMinorUIReadouts)
-            && lettersRef!(__instance).Count == 0
-            && letterQueueRef!(__instance).Count == 0)
-        {
             CompatManager.RecordSkip(FeatureId.FastMinorUIReadouts);
             return false;
         }

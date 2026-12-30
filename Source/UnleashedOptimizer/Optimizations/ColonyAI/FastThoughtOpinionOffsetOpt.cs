@@ -13,19 +13,38 @@ namespace UnleashedOptimizer.Optimizations.ColonyAI;
 
 internal static class FastThoughtOpinionOffsetOpt
 {
-    private struct OpinionMemoSlot
+    private const int TableSlots = 16;
+    private const int TableMask = TableSlots - 1;
+    private const int PawnGenSlots = 8192;
+    private const int PawnGenMask = PawnGenSlots - 1;
+
+    private struct OpinionSlot
     {
-        public ThoughtHandler? Handler;
-        public Pawn? OtherPawn;
+        public int Seq;
+        public int OtherPawnId;
         public int Tick;
-        public int MutGen;
+        public int ObsGen;
+        public int TargetGen;
+        public int SessionGen;
         public int Result;
     }
+
+    private sealed class OpinionTable
+    {
+        public readonly OpinionSlot[] Slots = new OpinionSlot[TableSlots];
+    }
+
+    private static readonly ConditionalWeakTable<ThoughtHandler, OpinionTable> OpinionTables = new();
+    private static readonly int[] PawnGenBySlot = new int[PawnGenSlots];
 
     private static readonly Comparison<(ISocialThought Thought, float Offset)> MemoryAgeCmp =
         static (a, b) => ((Thought_Memory)a.Thought).age.CompareTo(((Thought_Memory)b.Thought).age);
 
-    private static int opinionMutationGen = 1;
+    private static AccessTools.FieldRef<TraitSet, Pawn>? traitPawnRef;
+    private static AccessTools.FieldRef<Pawn_IdeoTracker, Pawn>? ideoPawnRef;
+    private static AccessTools.FieldRef<Pawn_RelationsTracker, Pawn>? relPawnRef;
+
+    private static int globalSessionGen = 1;
 
     [ThreadStatic]
     private static List<ISocialThought>? tlAll;
@@ -36,45 +55,132 @@ internal static class FastThoughtOpinionOffsetOpt
     [ThreadStatic]
     private static List<bool>? tlUsed;
 
-    [ThreadStatic]
-    private static OpinionMemoSlot[]? tlMemo;
-
     public static void Install(Harmony harmony)
     {
         MethodInfo totalOp = AccessTools.DeclaredMethod(typeof(ThoughtHandler), nameof(ThoughtHandler.TotalOpinionOffset), new[] { typeof(Pawn) })
             ?? throw new InvalidOperationException("ThoughtHandler.TotalOpinionOffset not found.");
 
+        traitPawnRef = ReflectionUtil.TryFieldRef<TraitSet, Pawn>("pawn");
+        ideoPawnRef = ReflectionUtil.TryFieldRef<Pawn_IdeoTracker, Pawn>("pawn");
+        relPawnRef = ReflectionUtil.TryFieldRef<Pawn_RelationsTracker, Pawn>("pawn");
+
         harmony.Patch(
             totalOp,
-            prefix: new HarmonyMethod(typeof(FastThoughtOpinionOffsetOpt), nameof(TotalOpinionOffsetPrefix)) { priority = Priority.Normal });
+            prefix: new HarmonyMethod(typeof(FastThoughtOpinionOffsetOpt), nameof(TotalOpinionOffsetPrefix)) { priority = Priority.Low });
 
-        PatchInvalidatePostfix(harmony, AccessTools.DeclaredMethod(typeof(MemoryThoughtHandler), nameof(MemoryThoughtHandler.TryGainMemory), new[] { typeof(Thought_Memory), typeof(Pawn) }));
-        PatchInvalidatePostfix(harmony, AccessTools.DeclaredMethod(typeof(MemoryThoughtHandler), nameof(MemoryThoughtHandler.RemoveMemory), new[] { typeof(Thought_Memory) }));
-        PatchInvalidatePostfix(harmony, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.DirtyCache)));
-        PatchInvalidatePostfix(harmony, AccessTools.DeclaredMethod(typeof(TraitSet), nameof(TraitSet.GainTrait), new[] { typeof(Trait), typeof(bool) }));
-        PatchInvalidatePostfix(harmony, AccessTools.DeclaredMethod(typeof(TraitSet), nameof(TraitSet.RemoveTrait), new[] { typeof(Trait), typeof(bool) }));
-        PatchInvalidatePostfix(harmony, AccessTools.DeclaredMethod(typeof(Pawn_IdeoTracker), nameof(Pawn_IdeoTracker.SetIdeo), new[] { typeof(Ideo) }));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(MemoryThoughtHandler), nameof(MemoryThoughtHandler.TryGainMemory), new[] { typeof(Thought_Memory), typeof(Pawn) }), nameof(OnMemoryGained));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(MemoryThoughtHandler), nameof(MemoryThoughtHandler.RemoveMemory), new[] { typeof(Thought_Memory) }), nameof(OnMemoryRemoved));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.DirtyCache)), nameof(OnHediffSetDirty));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(SituationalThoughtHandler), nameof(SituationalThoughtHandler.Notify_SituationalThoughtsDirty)), nameof(OnSituationalDirty));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(TraitSet), nameof(TraitSet.GainTrait), new[] { typeof(Trait), typeof(bool) }), nameof(OnTraitMutated));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(TraitSet), nameof(TraitSet.RemoveTrait), new[] { typeof(Trait), typeof(bool) }), nameof(OnTraitMutated));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(Pawn_IdeoTracker), nameof(Pawn_IdeoTracker.SetIdeo), new[] { typeof(Ideo) }), nameof(OnIdeoSet));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(Pawn_RelationsTracker), nameof(Pawn_RelationsTracker.AddDirectRelation), new[] { typeof(PawnRelationDef), typeof(Pawn) }), nameof(OnDirectRelationAdded));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(Pawn_RelationsTracker), nameof(Pawn_RelationsTracker.RemoveDirectRelation), new[] { typeof(DirectPawnRelation) }), nameof(OnDirectRelationRemoved));
+        PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(Pawn_RelationsTracker), nameof(Pawn_RelationsTracker.RemoveDirectRelation), new[] { typeof(PawnRelationDef), typeof(Pawn) }), nameof(OnDirectRelationRemovedPair));
 
-        GameLifecycleHooks.OnSessionReset += InvalidateOpinions;
+        GameLifecycleHooks.OnSessionReset += InvalidateSessionOpinions;
 
-        CompatManager.RegisterGuard(FeatureId.FastThoughtOpinionOffset, totalOp, GuardMode.StepAsideOnConflict);
+        CompatManager.RegisterGuard(FeatureId.FastThoughtOpinionOffset, totalOp, GuardMode.StepAsideOnTranspilerOrLowerPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
         CompatManager.RegisterGuard(
             FeatureId.FastThoughtOpinionOffset,
             AccessTools.DeclaredMethod(typeof(ThoughtHandler), nameof(ThoughtHandler.OpinionOffsetOfGroup), new[] { typeof(ISocialThought), typeof(Pawn) }),
-            GuardMode.StepAsideOnConflict);
+            GuardMode.StepAsideOnConflict,
+            allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
     }
 
-    private static void PatchInvalidatePostfix(Harmony harmony, MethodInfo? m)
+    private static void PatchPostfix(Harmony harmony, MethodInfo? m, string handler)
     {
         if (m != null)
         {
-            harmony.Patch(m, postfix: new HarmonyMethod(typeof(FastThoughtOpinionOffsetOpt), nameof(InvalidateOpinions)));
+            harmony.Patch(m, postfix: new HarmonyMethod(typeof(FastThoughtOpinionOffsetOpt), handler));
         }
     }
 
-    private static void InvalidateOpinions()
+    private static void InvalidateSessionOpinions()
     {
-        Interlocked.Increment(ref opinionMutationGen);
+        Interlocked.Increment(ref globalSessionGen);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void BumpPawn(Pawn? p)
+    {
+        if (p != null)
+        {
+            Interlocked.Increment(ref PawnGenBySlot[p.thingIDNumber & PawnGenMask]);
+        }
+    }
+
+    private static void OnMemoryGained(MemoryThoughtHandler __instance, Thought_Memory newThought)
+    {
+        if (newThought is ISocialThought)
+        {
+            BumpPawn(__instance?.pawn);
+        }
+    }
+
+    private static void OnMemoryRemoved(MemoryThoughtHandler __instance, Thought_Memory th)
+    {
+        if (th is ISocialThought)
+        {
+            BumpPawn(__instance?.pawn);
+        }
+    }
+
+    private static void OnHediffSetDirty(HediffSet __instance)
+    {
+        if (__instance?.pawn is { } p && p.RaceProps.Humanlike)
+        {
+            BumpPawn(p);
+        }
+    }
+
+    private static void OnSituationalDirty(SituationalThoughtHandler __instance)
+    {
+        BumpPawn(__instance?.pawn);
+    }
+
+    private static void OnTraitMutated(TraitSet __instance)
+    {
+        if (__instance != null && traitPawnRef != null)
+        {
+            BumpPawn(traitPawnRef(__instance));
+        }
+    }
+
+    private static void OnIdeoSet(Pawn_IdeoTracker __instance)
+    {
+        if (__instance != null && ideoPawnRef != null)
+        {
+            BumpPawn(ideoPawnRef(__instance));
+        }
+    }
+
+    private static void OnDirectRelationAdded(Pawn_RelationsTracker __instance, Pawn otherPawn)
+    {
+        if (__instance != null && relPawnRef != null)
+        {
+            BumpPawn(relPawnRef(__instance));
+        }
+        BumpPawn(otherPawn);
+    }
+
+    private static void OnDirectRelationRemoved(Pawn_RelationsTracker __instance, DirectPawnRelation relation)
+    {
+        if (__instance != null && relPawnRef != null)
+        {
+            BumpPawn(relPawnRef(__instance));
+        }
+        BumpPawn(relation?.otherPawn);
+    }
+
+    private static void OnDirectRelationRemovedPair(Pawn_RelationsTracker __instance, Pawn otherPawn)
+    {
+        if (__instance != null && relPawnRef != null)
+        {
+            BumpPawn(relPawnRef(__instance));
+        }
+        BumpPawn(otherPawn);
     }
 
     private static bool TotalOpinionOffsetPrefix(ThoughtHandler __instance, Pawn otherPawn, ref int __result)
@@ -91,19 +197,35 @@ internal static class FastThoughtOpinionOffsetOpt
         }
 
         int now = GenTicks.TicksGame;
-        int mutGen = Volatile.Read(ref opinionMutationGen);
-        OpinionMemoSlot[]? memo = tlMemo;
-        int slotIdx = (RuntimeHelpers.GetHashCode(__instance) ^ otherPawn.thingIDNumber) & 7;
-        if (memo != null)
+        int sessGen = Volatile.Read(ref globalSessionGen);
+        int obsId = __instance.pawn?.thingIDNumber ?? 0;
+        int otherId = otherPawn.thingIDNumber;
+        int obsGen = Volatile.Read(ref PawnGenBySlot[obsId & PawnGenMask]);
+        int tgtGen = Volatile.Read(ref PawnGenBySlot[otherId & PawnGenMask]);
+        int ttl = UnleashedOptimizerMod.Settings?.OpinionCacheTicks ?? 90;
+        if (ttl < 1) ttl = 1;
+
+        OpinionTable tbl = OpinionTables.GetOrCreateValue(__instance);
+        ref OpinionSlot slot = ref tbl.Slots[otherId & TableMask];
+        int s1 = Volatile.Read(ref slot.Seq);
+        if ((s1 & 1) == 0 && s1 != 0)
         {
-            ref OpinionMemoSlot slot = ref memo[slotIdx];
-            if (ReferenceEquals(slot.Handler, __instance)
-                && ReferenceEquals(slot.OtherPawn, otherPawn)
-                && slot.Tick == now
-                && slot.MutGen == mutGen)
+            int cOther = slot.OtherPawnId;
+            int cTick = slot.Tick;
+            int cObsGen = slot.ObsGen;
+            int cTgtGen = slot.TargetGen;
+            int cSessGen = slot.SessionGen;
+            int cRes = slot.Result;
+            Thread.MemoryBarrier();
+            if (Volatile.Read(ref slot.Seq) == s1
+                && cOther == otherId
+                && cObsGen == obsGen
+                && cTgtGen == tgtGen
+                && cSessGen == sessGen
+                && (uint)(now - cTick) < (uint)ttl)
             {
                 CompatManager.RecordSkip(FeatureId.FastThoughtOpinionOffset);
-                __result = slot.Result;
+                __result = cRes;
                 return false;
             }
         }
@@ -118,15 +240,7 @@ internal static class FastThoughtOpinionOffsetOpt
             int n = all.Count;
             if (n == 0)
             {
-                memo ??= (tlMemo = new OpinionMemoSlot[8]);
-                memo[slotIdx] = new OpinionMemoSlot
-                {
-                    Handler = __instance,
-                    OtherPawn = otherPawn,
-                    Tick = now,
-                    MutGen = mutGen,
-                    Result = 0
-                };
+                StoreOpinionSlot(ref slot, otherId, now, obsGen, tgtGen, sessGen, 0);
                 CompatManager.RecordSkip(FeatureId.FastThoughtOpinionOffset);
                 __result = 0;
                 return false;
@@ -206,15 +320,7 @@ internal static class FastThoughtOpinionOffsetOpt
                 }
             }
 
-            memo ??= (tlMemo = new OpinionMemoSlot[8]);
-            memo[slotIdx] = new OpinionMemoSlot
-            {
-                Handler = __instance,
-                OtherPawn = otherPawn,
-                Tick = now,
-                MutGen = mutGen,
-                Result = total
-            };
+            StoreOpinionSlot(ref slot, otherId, now, obsGen, tgtGen, sessGen, total);
 
             CompatManager.RecordHit(FeatureId.FastThoughtOpinionOffset);
             __result = total;
@@ -231,5 +337,30 @@ internal static class FastThoughtOpinionOffsetOpt
             group.Clear();
             used.Clear();
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreOpinionSlot(
+        ref OpinionSlot slot,
+        int otherId,
+        int now,
+        int obsGen,
+        int tgtGen,
+        int sessGen,
+        int result)
+    {
+        int s0 = Volatile.Read(ref slot.Seq);
+        if ((s0 & 1) != 0 || Interlocked.CompareExchange(ref slot.Seq, s0 + 1, s0) != s0)
+        {
+            return;
+        }
+        slot.OtherPawnId = otherId;
+        slot.Tick = now;
+        slot.ObsGen = obsGen;
+        slot.TargetGen = tgtGen;
+        slot.SessionGen = sessGen;
+        slot.Result = result;
+        Thread.MemoryBarrier();
+        Volatile.Write(ref slot.Seq, s0 + 2);
     }
 }

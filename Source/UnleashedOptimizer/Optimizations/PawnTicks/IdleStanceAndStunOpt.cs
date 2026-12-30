@@ -49,10 +49,10 @@ internal static class IdleStanceAndStunOpt
         MethodInfo? mobileTick = AccessTools.DeclaredMethod(typeof(Stance), nameof(Stance.StanceTick));
         MethodInfo? stanceBusy = AccessTools.PropertyGetter(typeof(Stance), nameof(Stance.StanceBusy));
 
-        harmony.Patch(stanceTick, prefix: new HarmonyMethod(typeof(IdleStanceAndStunOpt), nameof(StanceTrackerTickPrefix)));
+        harmony.Patch(stanceTick, prefix: new HarmonyMethod(typeof(IdleStanceAndStunOpt), nameof(StanceTrackerTickPrefix)) { priority = Priority.Low });
         harmony.Patch(stunTick, postfix: new HarmonyMethod(typeof(IdleStanceAndStunOpt), nameof(StunHandlerTickPostfix)));
 
-        CompatManager.RegisterGuard(FeatureId.IdleStanceAndStun, stanceTick, GuardMode.StepAsideOnConflict);
+        CompatManager.RegisterGuard(FeatureId.IdleStanceAndStun, stanceTick, GuardMode.StepAsideOnTranspilerOrLowerPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
         CompatManager.RegisterGuard(FeatureId.IdleStanceAndStun, stunTick, GuardMode.StepAsideOnAnyForeignPatch);
         CompatManager.RegisterGuard(FeatureId.IdleStanceAndStun, staggerTick, GuardMode.StepAsideOnAnyForeignPatch);
         if (mobileTick != null)

@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using HarmonyLib;
@@ -61,6 +64,31 @@ internal static class FastPassiveThingCompsOpt
         public int HashOffset;
     }
 
+    private sealed class DefCompTickInfo
+    {
+        public ThingDef Def = null!;
+        public int Epoch;
+        public int DefCompCount;
+        public bool ValidDefFastPath;
+        public int[] TickIndices = Array.Empty<int>();
+        public int[] IntervalIndices = Array.Empty<int>();
+    }
+
+    private sealed class InstanceCompPlan
+    {
+        public List<ThingComp>? SourceList;
+        public int Version;
+        public int Count;
+        public int Epoch;
+        public ThingComp[] ActiveTick = Array.Empty<ThingComp>();
+        public ThingComp[] ActiveInterval = Array.Empty<ThingComp>();
+    }
+
+    private sealed class InstanceCompHolder
+    {
+        public InstanceCompPlan? Current;
+    }
+
     // --- CompFireOverlay ---
     private static AccessTools.FieldRef<CompFireOverlayBase, int>? startedGrowingAtTickRef;
 
@@ -86,6 +114,26 @@ internal static class FastPassiveThingCompsOpt
     // --- CompMaintainable ---
     private static Action<CompMaintainable>? maintCheckDamageFn;
     private static readonly ConditionalWeakTable<CompMaintainable, MaintainCache> MaintainCaches = new();
+
+    // --- Active-only ThingWithComps.Tick/TickInterval & Idle Building_Door.Tick ---
+    private static AccessTools.FieldRef<ThingWithComps, List<ThingComp>?>? twcCompsRef;
+    private static AccessTools.FieldRef<List<ThingComp>, int>? compListVerRef;
+    private static AccessTools.FieldRef<Building_Door, bool>? doorOpenIntRef;
+    private static AccessTools.FieldRef<Building_Door, int>? doorTicksOpenRef;
+    private static AccessTools.FieldRef<Building_Door, int>? doorTicksSinceOpenRef;
+    private static AccessTools.FieldRef<Building_Door, bool>? doorFreePassageClearedRef;
+
+    private static readonly ConcurrentDictionary<Type, bool> CompOverridesTickCache = new();
+    private static readonly ConcurrentDictionary<Type, bool> CompOverridesIntervalCache = new();
+    private static readonly ConditionalWeakTable<ThingWithComps, InstanceCompHolder> InstanceCompCache = new();
+    private static readonly object DefInfoLock = new();
+    private static DefCompTickInfo?[] defInfoByIndex = Array.Empty<DefCompTickInfo?>();
+    private static MethodInfo? mInitComps;
+    private static MethodInfo? mTwcTickMethod;
+    private static Action<ThingWithComps>? callBaseTwcTick;
+    private static volatile bool foreignInitComps;
+    private static volatile bool foreignTwcTickNonWpp;
+    private static int compClassEpoch = 1;
 
     public static void Install(Harmony harmony)
     {
@@ -162,6 +210,90 @@ internal static class FastPassiveThingCompsOpt
             PatchPrefix(hMaint, AccessTools.DeclaredMethod(typeof(CompMaintainable), nameof(CompMaintainable.CompTick)), nameof(MaintainableTickPrefix));
         }
 
+        // Sub-patches G, H, I: Active-only ThingWithComps.Tick/TickInterval & closed idle Building_Door.Tick
+        twcCompsRef = ReflectionUtil.TryFieldRef<ThingWithComps, List<ThingComp>?>("comps");
+        compListVerRef = ReflectionUtil.TryListVersionRef<ThingComp>();
+        mInitComps = AccessTools.DeclaredMethod(typeof(ThingWithComps), nameof(ThingWithComps.InitializeComps));
+        MethodInfo? mTwcTick = AccessTools.DeclaredMethod(typeof(ThingWithComps), "Tick", Type.EmptyTypes);
+        mTwcTickMethod = mTwcTick;
+        MethodInfo? mTwcInt = AccessTools.DeclaredMethod(typeof(ThingWithComps), "TickInterval", new[] { typeof(int) });
+        MethodInfo? mCompTick = AccessTools.DeclaredMethod(typeof(ThingComp), nameof(ThingComp.CompTick), Type.EmptyTypes);
+        MethodInfo? mCompInt = AccessTools.DeclaredMethod(typeof(ThingComp), nameof(ThingComp.CompTickInterval), new[] { typeof(int) });
+
+        if (mTwcTick != null)
+        {
+            var dmTwc = new DynamicMethod("UO_DoorBaseTwcTick", typeof(void), new[] { typeof(ThingWithComps) }, typeof(ThingWithComps), skipVisibility: true);
+            ILGenerator ilTwc = dmTwc.GetILGenerator();
+            ilTwc.Emit(OpCodes.Ldarg_0);
+            ilTwc.Emit(OpCodes.Call, mTwcTick);
+            ilTwc.Emit(OpCodes.Ret);
+            callBaseTwcTick = (Action<ThingWithComps>)dmTwc.CreateDelegate(typeof(Action<ThingWithComps>));
+        }
+
+        bool compsDispatchReady = twcCompsRef != null && compListVerRef != null;
+        if (compsDispatchReady && mTwcTick != null)
+        {
+            var hCompTick = new Harmony(baseId + ".comptick");
+            hCompTick.Patch(mTwcTick, prefix: new HarmonyMethod(typeof(FastPassiveThingCompsOpt), nameof(ThingWithCompsTickPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastPassiveThingComps,
+                mTwcTick,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hCompTick);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mCompTick, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hCompTick);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mInitComps, GuardMode.ObserveCoexist, subHarmony: hCompTick);
+        }
+
+        if (compsDispatchReady && mTwcInt != null)
+        {
+            var hCompInt = new Harmony(baseId + ".compinterval");
+            hCompInt.Patch(mTwcInt, prefix: new HarmonyMethod(typeof(FastPassiveThingCompsOpt), nameof(ThingWithCompsTickIntervalPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastPassiveThingComps,
+                mTwcInt,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hCompInt);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mCompInt, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hCompInt);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mInitComps, GuardMode.ObserveCoexist, subHarmony: hCompInt);
+        }
+
+        doorOpenIntRef = ReflectionUtil.TryFieldRef<Building_Door, bool>("openInt");
+        doorTicksOpenRef = ReflectionUtil.TryFieldRef<Building_Door, int>("ticksOpen");
+        doorTicksSinceOpenRef = ReflectionUtil.TryFieldRef<Building_Door, int>("ticksSinceOpen");
+        doorFreePassageClearedRef = ReflectionUtil.TryFieldRef<Building_Door, bool>("freePassageWhenClearedReachabilityCache");
+        MethodInfo? mDoorTick = AccessTools.DeclaredMethod(typeof(Building_Door), "Tick", Type.EmptyTypes);
+        MethodInfo? mDoorFreePassage = AccessTools.PropertyGetter(typeof(Building_Door), nameof(Building_Door.FreePassage));
+
+        if (compsDispatchReady
+            && doorOpenIntRef != null
+            && doorTicksOpenRef != null
+            && doorTicksSinceOpenRef != null
+            && doorFreePassageClearedRef != null
+            && mDoorTick != null
+            && callBaseTwcTick != null)
+        {
+            var hDoor = new Harmony(baseId + ".idledoor");
+            hDoor.Patch(mDoorTick, prefix: new HarmonyMethod(typeof(FastPassiveThingCompsOpt), nameof(IdleDoorTickPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastPassiveThingComps,
+                mDoorTick,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hDoor);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mDoorFreePassage, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hDoor);
+            CompatManager.RegisterGuard(
+                FeatureId.FastPassiveThingComps,
+                mTwcTick,
+                GuardMode.ObserveCoexist,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hDoor);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mCompTick, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hDoor);
+        }
+
+        ResetCompClassification();
+        CompatManager.OnAuditCompleted += ResetCompClassification;
         GameLifecycleHooks.OnSessionReset += ResetCaches;
     }
 
@@ -179,6 +311,20 @@ internal static class FastPassiveThingCompsOpt
         ScheduleCaches.Clear();
         SpawnerCaches.Clear();
         MaintainCaches.Clear();
+        ResetCompClassification();
+    }
+
+    private static void ResetCompClassification()
+    {
+        foreignInitComps = ReflectionUtil.HasForeignPatch(mInitComps);
+        foreignTwcTickNonWpp = ReflectionUtil.HasForeignPatch(mTwcTickMethod, ReflectionUtil.WppOwnerPrefix);
+        CompOverridesTickCache.Clear();
+        CompOverridesIntervalCache.Clear();
+        lock (DefInfoLock)
+        {
+            defInfoByIndex = Array.Empty<DefCompTickInfo?>();
+        }
+        Interlocked.Increment(ref compClassEpoch);
     }
 
     // --- Sub-patch A: CompFireOverlay ---
@@ -474,5 +620,350 @@ internal static class FastPassiveThingCompsOpt
             CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
         }
         return false;
+    }
+
+    // --- Sub-patches G, H, I: Active-only ThingWithComps & Idle Building_Door ---
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool CompOverridesTick(Type t)
+    {
+        return CompOverridesTickCache.GetOrAdd(t, static type =>
+        {
+            MethodInfo? m = AccessTools.Method(type, nameof(ThingComp.CompTick), Type.EmptyTypes);
+            return m != null && (m.DeclaringType != typeof(ThingComp) || ReflectionUtil.HasForeignPatch(m));
+        });
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool CompOverridesInterval(Type t)
+    {
+        return CompOverridesIntervalCache.GetOrAdd(t, static type =>
+        {
+            MethodInfo? m = AccessTools.Method(type, nameof(ThingComp.CompTickInterval), new[] { typeof(int) });
+            return m != null && (m.DeclaringType != typeof(ThingComp) || ReflectionUtil.HasForeignPatch(m));
+        });
+    }
+
+    private static DefCompTickInfo? GetOrBuildDefInfo(ThingDef def, int ep)
+    {
+        int idx = def.index;
+        DefCompTickInfo?[] arr = Volatile.Read(ref defInfoByIndex);
+        if ((uint)idx < (uint)arr.Length)
+        {
+            DefCompTickInfo? cached = arr[idx];
+            if (cached != null && ReferenceEquals(cached.Def, def) && cached.Epoch == ep)
+            {
+                return cached;
+            }
+        }
+
+        lock (DefInfoLock)
+        {
+            arr = defInfoByIndex;
+            if ((uint)idx < (uint)arr.Length)
+            {
+                DefCompTickInfo? cached = arr[idx];
+                if (cached != null && ReferenceEquals(cached.Def, def) && cached.Epoch == ep)
+                {
+                    return cached;
+                }
+            }
+
+            List<CompProperties>? compProps = def.comps;
+            int defCompCount = compProps?.Count ?? 0;
+            bool validFast = true;
+            List<int>? tickIdx = null;
+            List<int>? intIdx = null;
+
+            if (compProps != null)
+            {
+                for (int i = 0; i < defCompCount; i++)
+                {
+                    Type? ct = compProps[i]?.compClass;
+                    if (ct == null || !typeof(ThingComp).IsAssignableFrom(ct))
+                    {
+                        validFast = false;
+                        break;
+                    }
+                    if (CompOverridesTick(ct))
+                    {
+                        (tickIdx ??= new List<int>(4)).Add(i);
+                    }
+                    if (CompOverridesInterval(ct))
+                    {
+                        (intIdx ??= new List<int>(4)).Add(i);
+                    }
+                }
+            }
+
+            var info = new DefCompTickInfo
+            {
+                Def = def,
+                Epoch = ep,
+                DefCompCount = defCompCount,
+                ValidDefFastPath = validFast,
+                TickIndices = tickIdx != null ? tickIdx.ToArray() : Array.Empty<int>(),
+                IntervalIndices = intIdx != null ? intIdx.ToArray() : Array.Empty<int>()
+            };
+
+            if ((uint)idx >= (uint)arr.Length)
+            {
+                int newLen = Math.Max(idx + 1, Math.Max(256, arr.Length * 2));
+                var resized = new DefCompTickInfo?[newLen];
+                Array.Copy(arr, resized, arr.Length);
+                resized[idx] = info;
+                Volatile.Write(ref defInfoByIndex, resized);
+            }
+            else
+            {
+                Volatile.Write(ref arr[idx], info);
+            }
+
+            return info;
+        }
+    }
+
+    private static InstanceCompPlan GetOrBuildInstancePlan(ThingWithComps twc, List<ThingComp> comps, int ver, int count, int ep)
+    {
+        InstanceCompHolder holder = InstanceCompCache.GetOrCreateValue(twc);
+        InstanceCompPlan? existing = Volatile.Read(ref holder.Current);
+        if (existing != null
+            && ReferenceEquals(existing.SourceList, comps)
+            && existing.Version == ver
+            && existing.Count == count
+            && existing.Epoch == ep)
+        {
+            return existing;
+        }
+
+        List<ThingComp>? activeTick = null;
+        List<ThingComp>? activeInt = null;
+        for (int i = 0; i < count; i++)
+        {
+            ThingComp? c = comps[i];
+            if (c == null)
+            {
+                continue;
+            }
+            Type ct = c.GetType();
+            if (CompOverridesTick(ct))
+            {
+                (activeTick ??= new List<ThingComp>(4)).Add(c);
+            }
+            if (CompOverridesInterval(ct))
+            {
+                (activeInt ??= new List<ThingComp>(4)).Add(c);
+            }
+        }
+
+        var plan = new InstanceCompPlan
+        {
+            SourceList = comps,
+            Version = ver,
+            Count = count,
+            Epoch = ep,
+            ActiveTick = activeTick != null ? activeTick.ToArray() : Array.Empty<ThingComp>(),
+            ActiveInterval = activeInt != null ? activeInt.ToArray() : Array.Empty<ThingComp>()
+        };
+        Volatile.Write(ref holder.Current, plan);
+        return plan;
+    }
+
+    private static void RunActiveCompsTick(ThingWithComps twc)
+    {
+        List<ThingComp>? comps = twcCompsRef!(twc);
+        if (comps == null || comps.Count == 0)
+        {
+            CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+            return;
+        }
+
+        int count = comps.Count;
+        int ver = compListVerRef!(comps);
+        int ep = Volatile.Read(ref compClassEpoch);
+
+        ThingDef? def = twc.def;
+        if (!foreignInitComps && def != null && def.index != ushort.MaxValue)
+        {
+            DefCompTickInfo? info = GetOrBuildDefInfo(def, ep);
+            if (info != null && info.ValidDefFastPath && count == info.DefCompCount && ver == info.DefCompCount)
+            {
+                int[] idxArr = info.TickIndices;
+                if (idxArr.Length == 0)
+                {
+                    CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+                    return;
+                }
+
+                for (int i = 0; i < idxArr.Length; i++)
+                {
+                    int ci = idxArr[i];
+                    if ((uint)ci < (uint)comps.Count)
+                    {
+                        comps[ci].CompTick();
+                    }
+                }
+                CompatManager.RecordHit(FeatureId.FastPassiveThingComps);
+                return;
+            }
+        }
+
+        InstanceCompPlan plan = GetOrBuildInstancePlan(twc, comps, ver, count, ep);
+        ThingComp[] active = plan.ActiveTick;
+        if (active.Length == 0)
+        {
+            CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+            return;
+        }
+
+        for (int i = 0; i < active.Length; i++)
+        {
+            active[i].CompTick();
+        }
+        CompatManager.RecordHit(FeatureId.FastPassiveThingComps);
+    }
+
+    private static void RunActiveCompsInterval(ThingWithComps twc, int delta)
+    {
+        List<ThingComp>? comps = twcCompsRef!(twc);
+        if (comps == null || comps.Count == 0)
+        {
+            CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+            return;
+        }
+
+        int count = comps.Count;
+        int ver = compListVerRef!(comps);
+        int ep = Volatile.Read(ref compClassEpoch);
+
+        ThingDef? def = twc.def;
+        if (!foreignInitComps && def != null && def.index != ushort.MaxValue)
+        {
+            DefCompTickInfo? info = GetOrBuildDefInfo(def, ep);
+            if (info != null && info.ValidDefFastPath && count == info.DefCompCount && ver == info.DefCompCount)
+            {
+                int[] idxArr = info.IntervalIndices;
+                if (idxArr.Length == 0)
+                {
+                    CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+                    return;
+                }
+
+                for (int i = 0; i < idxArr.Length; i++)
+                {
+                    int ci = idxArr[i];
+                    if ((uint)ci < (uint)comps.Count)
+                    {
+                        comps[ci].CompTickInterval(delta);
+                    }
+                }
+                CompatManager.RecordHit(FeatureId.FastPassiveThingComps);
+                return;
+            }
+        }
+
+        InstanceCompPlan plan = GetOrBuildInstancePlan(twc, comps, ver, count, ep);
+        ThingComp[] active = plan.ActiveInterval;
+        if (active.Length == 0)
+        {
+            CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+            return;
+        }
+
+        for (int i = 0; i < active.Length; i++)
+        {
+            active[i].CompTickInterval(delta);
+        }
+        CompatManager.RecordHit(FeatureId.FastPassiveThingComps);
+    }
+
+    private static bool ThingWithCompsTickPrefix(ThingWithComps __instance)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastPassiveThingComps))
+        {
+            return true;
+        }
+
+        try
+        {
+            if (foreignTwcTickNonWpp)
+            {
+                return true;
+            }
+
+            RunActiveCompsTick(__instance);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastPassiveThingComps, ex);
+            return true;
+        }
+    }
+
+    private static bool ThingWithCompsTickIntervalPrefix(ThingWithComps __instance, int delta)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastPassiveThingComps))
+        {
+            return true;
+        }
+
+        try
+        {
+            RunActiveCompsInterval(__instance, delta);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastPassiveThingComps, ex);
+            return true;
+        }
+    }
+
+    private static bool IdleDoorTickPrefix(Building_Door __instance)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastPassiveThingComps))
+        {
+            return true;
+        }
+
+        try
+        {
+            if (__instance.GetType() != typeof(Building_Door)
+                || doorOpenIntRef!(__instance)
+                || doorTicksSinceOpenRef!(__instance) != 0
+                || doorFreePassageClearedRef!(__instance))
+            {
+                return true;
+            }
+
+            int eqInterval = __instance.def?.building?.doorTempEqualizeIntervalClosed ?? 0;
+            if (eqInterval <= 0 || __instance.IsHashIntervalTick(eqInterval))
+            {
+                return true;
+            }
+
+            ref int ticksOpen = ref doorTicksOpenRef!(__instance);
+            if (ticksOpen != 0)
+            {
+                ticksOpen = 0;
+            }
+
+            if (foreignTwcTickNonWpp)
+            {
+                callBaseTwcTick!(__instance);
+                CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+            }
+            else
+            {
+                RunActiveCompsTick(__instance);
+            }
+            return false;
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastPassiveThingComps, ex);
+            return true;
+        }
     }
 }

@@ -64,6 +64,9 @@ internal static class ActiveHediffTickOpt
     private static AccessTools.FieldRef<Pawn_HealthTracker, Pawn>? pawnRef;
     private static AccessTools.FieldRef<List<Hediff>, int>? listVersionRef;
     private static HashSet<Hediff>? vanillaRemovedHediffs;
+    private static MethodInfo? mHediffShouldRemove;
+    private static MethodInfo? mHediffWithCompsShouldRemove;
+    private static volatile bool foreignShouldRemove;
 
     private static int classificationEpoch = 1;
 
@@ -84,7 +87,7 @@ internal static class ActiveHediffTickOpt
 
         harmony.Patch(
             healthTick,
-            prefix: new HarmonyMethod(typeof(ActiveHediffTickOpt), nameof(HealthTickPrefix)) { priority = Priority.Normal });
+            prefix: new HarmonyMethod(typeof(ActiveHediffTickOpt), nameof(HealthTickPrefix)) { priority = Priority.Low });
 
         // Track dirty events & zero-severity assignments so passive removal sweeps are exact.
         MethodInfo? dirtyCache = AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.DirtyCache));
@@ -103,24 +106,36 @@ internal static class ActiveHediffTickOpt
             harmony.Patch(setSeverity, postfix: new HarmonyMethod(typeof(ActiveHediffTickOpt), nameof(OnSeveritySet)));
         }
 
-        // Allowlist WOWGAG's priority-800 parallel pawn tick gate which delegates cleanly to original/our prefix.
-        CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, healthTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch");
+        // Allowlist WOWGAG's priority-800 parallel pawn tick gate and run at Priority.Low so higher-priority foreign prefixes execute first.
+        CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, healthTick, GuardMode.StepAsideOnTranspilerOrLowerPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
 
-        // Step aside if any non-profiler mod patches the base Hediff/HediffComp per-tick methods.
+        mHediffShouldRemove = AccessTools.DeclaredMethod(typeof(Hediff), "get_" + nameof(Hediff.ShouldRemove));
+        mHediffWithCompsShouldRemove = AccessTools.DeclaredMethod(typeof(HediffWithComps), "get_" + nameof(HediffWithComps.ShouldRemove));
+
+        // Step aside if any non-profiler mod patches the base Hediff/HediffComp per-tick methods; observe ShouldRemove postfixes (e.g. VTE) and dispatch sweeps safely.
         CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, AccessTools.DeclaredMethod(typeof(Hediff), nameof(Hediff.Tick)), GuardMode.StepAsideOnAnyForeignPatch);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, AccessTools.DeclaredMethod(typeof(Hediff), nameof(Hediff.PostTick)), GuardMode.StepAsideOnAnyForeignPatch);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, AccessTools.DeclaredMethod(typeof(HediffWithComps), nameof(HediffWithComps.PostTick)), GuardMode.StepAsideOnAnyForeignPatch);
-        CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, AccessTools.DeclaredMethod(typeof(Hediff), "get_" + nameof(Hediff.ShouldRemove)), GuardMode.StepAsideOnAnyForeignPatch);
-        CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, AccessTools.DeclaredMethod(typeof(HediffWithComps), "get_" + nameof(HediffWithComps.ShouldRemove)), GuardMode.StepAsideOnAnyForeignPatch);
+        CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, mHediffShouldRemove, GuardMode.ObserveCoexist);
+        CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, mHediffWithCompsShouldRemove, GuardMode.ObserveCoexist);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, AccessTools.DeclaredMethod(typeof(HediffComp), nameof(HediffComp.CompPostTick)), GuardMode.StepAsideOnAnyForeignPatch);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffTick, AccessTools.DeclaredMethod(typeof(HediffComp), "get_" + nameof(HediffComp.CompShouldRemove)), GuardMode.StepAsideOnAnyForeignPatch);
 
+        RefreshForeignShouldRemove();
+        WppResumeBridge.EnsureInitialized();
         CompatManager.OnAuditCompleted += () =>
         {
+            RefreshForeignShouldRemove();
             HediffFlagsCache.Clear();
             CompFlagsCache.Clear();
             Interlocked.Increment(ref classificationEpoch);
         };
+    }
+
+    private static void RefreshForeignShouldRemove()
+    {
+        foreignShouldRemove = ReflectionUtil.HasForeignPatch(mHediffShouldRemove)
+            || ReflectionUtil.HasForeignPatch(mHediffWithCompsShouldRemove);
     }
 
     private static void OnHediffSetDirty(HediffSet __instance)
@@ -165,7 +180,7 @@ internal static class ActiveHediffTickOpt
                 && ((mRemove.DeclaringType != typeof(Hediff)
                         && mRemove.DeclaringType != typeof(HediffWithComps)
                         && mRemove.DeclaringType != typeof(Hediff_MissingPart))
-                    || ReflectionUtil.HasForeignPatch(mRemove));
+                    || (mRemove.DeclaringType == typeof(Hediff_MissingPart) && ReflectionUtil.HasForeignPatch(mRemove)));
 
             return new HediffTypeFlags(tick, post, remove);
         });
@@ -261,7 +276,7 @@ internal static class ActiveHediffTickOpt
             {
                 (dynRemove ??= new List<Hediff>(2)).Add(h);
             }
-            else if (!(h is Hediff_MissingPart))
+            else if (foreignShouldRemove || !(h is Hediff_MissingPart))
             {
                 (passive ??= new List<Hediff>(count)).Add(h);
             }
@@ -320,9 +335,11 @@ internal static class ActiveHediffTickOpt
 
             Pawn pawn = pawnRef!(__instance);
             int dirtyGen = Volatile.Read(ref state.DirtyGen);
+            bool extShouldRemove = foreignShouldRemove;
+            int sweepMask = extShouldRemove ? 15 : 63;
             bool needPassiveSweep = plan.Passive.Length > 0
                 && (dirtyGen != Volatile.Read(ref state.LastCleanSweepGen)
-                    || ((GenTicks.TicksGame + pawn.thingIDNumber) & 63) == 0);
+                    || ((GenTicks.TicksGame + pawn.thingIDNumber) & sweepMask) == 0);
 
             Hediff[] active = plan.ActiveTick;
             Hediff[] dynRemove = plan.DynamicRemove;
@@ -332,12 +349,26 @@ internal static class ActiveHediffTickOpt
                 if (needPassiveSweep)
                 {
                     Hediff[] passive = plan.Passive;
-                    for (int i = passive.Length - 1; i >= 0; i--)
+                    if (extShouldRemove)
                     {
-                        Hediff ph = passive[i];
-                        if (ph.Severity <= 0f)
+                        for (int i = passive.Length - 1; i >= 0; i--)
                         {
-                            __instance.RemoveHediff(ph);
+                            Hediff ph = passive[i];
+                            if (WppResumeBridge.CheckShouldRemove(ph) && hediffs.Contains(ph))
+                            {
+                                __instance.RemoveHediff(ph);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int i = passive.Length - 1; i >= 0; i--)
+                        {
+                            Hediff ph = passive[i];
+                            if (ph.Severity <= 0f)
+                            {
+                                __instance.RemoveHediff(ph);
+                            }
                         }
                     }
                     Volatile.Write(ref state.LastCleanSweepGen, dirtyGen);
@@ -370,11 +401,16 @@ internal static class ActiveHediffTickOpt
 
                 try
                 {
-                    h.Tick();
-                    h.PostTick();
+                    WppResumeBridge.HTick(h);
+                    WppResumeBridge.HPostTick(h);
                 }
                 catch (Exception ex)
                 {
+                    if (ReflectionUtil.IsWppMainOnlyException(ex))
+                    {
+                        localRemoved?.Clear();
+                        throw;
+                    }
                     Log.Error($"Exception ticking hediff {h.ToStringSafe()} for pawn {pawn.ToStringSafe()}. Removing hediff... Exception: {ex}");
                     try
                     {
@@ -383,6 +419,11 @@ internal static class ActiveHediffTickOpt
                     }
                     catch (Exception ex2)
                     {
+                        if (ReflectionUtil.IsWppMainOnlyException(ex2))
+                        {
+                            localRemoved?.Clear();
+                            throw;
+                        }
                         Log.Error($"Error while removing hediff: {ex2}");
                     }
                 }
@@ -402,7 +443,7 @@ internal static class ActiveHediffTickOpt
                 for (int i = hediffs.Count - 1; i >= 0; i--)
                 {
                     Hediff h = hediffs[i];
-                    if (h.ShouldRemove)
+                    if (WppResumeBridge.CheckShouldRemove(h))
                     {
                         __instance.RemoveHediff(h);
                     }
@@ -414,7 +455,7 @@ internal static class ActiveHediffTickOpt
                 for (int i = active.Length - 1; i >= 0; i--)
                 {
                     Hediff h = active[i];
-                    if (h.ShouldRemove && hediffs.Contains(h))
+                    if (WppResumeBridge.CheckShouldRemove(h) && hediffs.Contains(h))
                     {
                         __instance.RemoveHediff(h);
                     }
@@ -422,7 +463,7 @@ internal static class ActiveHediffTickOpt
                 for (int i = dynRemove.Length - 1; i >= 0; i--)
                 {
                     Hediff h = dynRemove[i];
-                    if (h.ShouldRemove && hediffs.Contains(h))
+                    if (WppResumeBridge.CheckShouldRemove(h) && hediffs.Contains(h))
                     {
                         __instance.RemoveHediff(h);
                     }

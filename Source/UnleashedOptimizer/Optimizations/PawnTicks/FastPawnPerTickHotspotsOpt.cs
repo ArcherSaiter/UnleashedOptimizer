@@ -57,41 +57,60 @@ internal static class FastPawnPerTickHotspotsOpt
     private static AccessTools.FieldRef<PawnRenderer, Pawn>? rendererPawnRef;
     private static Func<PawnRenderer, IList?>? getEffecterPairsFn;
 
+    private static AccessTools.FieldRef<Pawn_PathFollower, Pawn>? patherPawnRef;
+    private static AccessTools.FieldRef<Pawn_PathFollower, bool>? patherMovingRef;
+    private static AccessTools.FieldRef<Pawn_PathFollower, bool>? patherCachedCollideRef;
+    private static AccessTools.FieldRef<Pawn_PathFollower, Pawn?>? patherLastBlockerRef;
+
     private static MethodInfo? mVerbsTick;
     private static MethodInfo? mVerbTick;
+    private static MethodInfo? mShouldCollideWithPawns;
+    private static MethodInfo? mWorldPawnsGetSituation;
     private static volatile bool foreignVerbTick;
+    private static volatile bool foreignShouldCollide;
+    private static volatile bool foreignGetSituation;
     private static int classEpoch = 1;
 
     public static void Install(Harmony harmony)
     {
         string baseId = FeatureRegistry.Get(FeatureId.FastPawnPerTickHotspots).SubId;
 
-        // Sub-patch A: Pawn.Suspended + WorldPawnsUtility.IsWorldPawn
+        // Sub-patch A: Pawn.Suspended + WorldPawnsUtility.IsWorldPawn (split sub-harmonies so WPP/external patches don't collaterally disable both)
         MethodInfo? mSuspended = AccessTools.PropertyGetter(typeof(Pawn), nameof(Pawn.Suspended));
         MethodInfo? mIsWorldPawn = AccessTools.DeclaredMethod(typeof(WorldPawnsUtility), nameof(WorldPawnsUtility.IsWorldPawn), new[] { typeof(Pawn) });
-        if (mSuspended != null || mIsWorldPawn != null)
+        mWorldPawnsGetSituation = AccessTools.DeclaredMethod(typeof(WorldPawns), nameof(WorldPawns.GetSituation), new[] { typeof(Pawn) });
+        if (mSuspended != null)
         {
             var hSusp = new Harmony(baseId + ".suspended");
-            if (mSuspended != null)
-            {
-                hSusp.Patch(mSuspended, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(PawnSuspendedPrefix)) { priority = Priority.Normal });
-                CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mSuspended, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hSusp);
-            }
-            if (mIsWorldPawn != null)
-            {
-                hSusp.Patch(mIsWorldPawn, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(IsWorldPawnPrefix)) { priority = Priority.Normal });
-                CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mIsWorldPawn, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hSusp);
-            }
+            hSusp.Patch(mSuspended, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(PawnSuspendedPrefix)) { priority = Priority.Low });
             CompatManager.RegisterGuard(
                 FeatureId.FastPawnPerTickHotspots,
-                AccessTools.DeclaredMethod(typeof(WorldPawns), nameof(WorldPawns.GetSituation), new[] { typeof(Pawn) }),
-                GuardMode.StepAsideOnAnyForeignPatch,
+                mSuspended,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hSusp);
+            CompatManager.RegisterGuard(
+                FeatureId.FastPawnPerTickHotspots,
+                mWorldPawnsGetSituation,
+                GuardMode.ObserveCoexist,
                 subHarmony: hSusp);
             CompatManager.RegisterGuard(
                 FeatureId.FastPawnPerTickHotspots,
                 AccessTools.DeclaredMethod(typeof(QuestUtility), nameof(QuestUtility.IsReservedByQuestOrQuestBeingGenerated), new[] { typeof(Pawn) }),
                 GuardMode.StepAsideOnAnyForeignPatch,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
                 subHarmony: hSusp);
+        }
+        if (mIsWorldPawn != null)
+        {
+            var hWp = new Harmony(baseId + ".isworldpawn");
+            hWp.Patch(mIsWorldPawn, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(IsWorldPawnPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastPawnPerTickHotspots,
+                mIsWorldPawn,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hWp);
         }
 
         // Sub-patch B: Pawn_GeneTracker.GeneTrackerTick active-only dispatch
@@ -107,7 +126,7 @@ internal static class FastPawnPerTickHotspotsOpt
         {
             var hGene = new Harmony(baseId + ".genetick");
             hGene.Patch(mGeneTick, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(GeneTrackerTickPrefix)) { priority = Priority.Normal });
-            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mGeneTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hGene);
+            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mGeneTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hGene);
             CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, AccessTools.DeclaredMethod(typeof(Gene), nameof(Gene.Tick), Type.EmptyTypes), GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hGene);
         }
 
@@ -137,7 +156,7 @@ internal static class FastPawnPerTickHotspotsOpt
         {
             var hAbil = new Harmony(baseId + ".abilitytick");
             hAbil.Patch(mAbilTick, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(AbilitiesTickPrefix)) { priority = Priority.Normal });
-            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mAbilTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hAbil);
+            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mAbilTick, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hAbil);
             CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, AccessTools.DeclaredMethod(typeof(Ability), nameof(Ability.AbilityTick)), GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hAbil);
             CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, AccessTools.DeclaredMethod(typeof(AbilityComp), nameof(AbilityComp.CompTick)), GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hAbil);
         }
@@ -162,12 +181,42 @@ internal static class FastPawnPerTickHotspotsOpt
 
             var hEff = new Harmony(baseId + ".statuseffecters");
             hEff.Patch(mRenEff, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(EffectersTickPrefix)) { priority = Priority.Normal });
-            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mRenEff, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch", subHarmony: hEff);
+            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mRenEff, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hEff);
             CompatManager.RegisterGuard(
                 FeatureId.FastPawnPerTickHotspots,
                 AccessTools.DeclaredMethod(statusEffType, "EffectersTick", new[] { typeof(bool) }),
                 GuardMode.StepAsideOnAnyForeignPatch,
                 subHarmony: hEff);
+        }
+
+        // Sub-patch E: Pawn_PathFollower.PatherTick standing idle fast-exit
+        patherPawnRef = ReflectionUtil.TryFieldRef<Pawn_PathFollower, Pawn>("pawn");
+        patherMovingRef = ReflectionUtil.TryFieldRef<Pawn_PathFollower, bool>("moving");
+        patherCachedCollideRef = ReflectionUtil.TryFieldRef<Pawn_PathFollower, bool>("cachedWillCollideNextCell");
+        patherLastBlockerRef = ReflectionUtil.TryFieldRef<Pawn_PathFollower, Pawn?>("lastBlocker");
+        mShouldCollideWithPawns = AccessTools.DeclaredMethod(typeof(PawnUtility), nameof(PawnUtility.ShouldCollideWithPawns), new[] { typeof(Pawn) });
+        MethodInfo? mPatherTick = AccessTools.DeclaredMethod(typeof(Pawn_PathFollower), nameof(Pawn_PathFollower.PatherTick));
+        MethodInfo? mAnyBlocking = AccessTools.DeclaredMethod(
+            typeof(PawnUtility),
+            nameof(PawnUtility.AnyPawnBlockingPathAt),
+            new[] { typeof(IntVec3), typeof(Pawn), typeof(bool), typeof(bool), typeof(bool), typeof(bool) });
+
+        if (mPatherTick != null
+            && patherPawnRef != null
+            && patherMovingRef != null
+            && patherCachedCollideRef != null
+            && patherLastBlockerRef != null)
+        {
+            var hPather = new Harmony(baseId + ".idlepather");
+            hPather.Patch(mPatherTick, prefix: new HarmonyMethod(typeof(FastPawnPerTickHotspotsOpt), nameof(IdlePatherTickPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastPawnPerTickHotspots,
+                mPatherTick,
+                GuardMode.StepAsideOnLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hPather);
+            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mShouldCollideWithPawns, GuardMode.ObserveCoexist, subHarmony: hPather);
+            CompatManager.RegisterGuard(FeatureId.FastPawnPerTickHotspots, mAnyBlocking, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hPather);
         }
 
         RefreshState();
@@ -178,6 +227,8 @@ internal static class FastPawnPerTickHotspotsOpt
     private static void RefreshState()
     {
         foreignVerbTick = ReflectionUtil.HasForeignPatch(mVerbsTick) || ReflectionUtil.HasForeignPatch(mVerbTick);
+        foreignShouldCollide = ReflectionUtil.HasForeignPatch(mShouldCollideWithPawns);
+        foreignGetSituation = ReflectionUtil.HasForeignPatch(mWorldPawnsGetSituation);
         ResetClassification();
     }
 
@@ -229,6 +280,11 @@ internal static class FastPawnPerTickHotspotsOpt
                 CompatManager.RecordHit(FeatureId.FastPawnPerTickHotspots);
                 __result = true;
                 return false;
+            }
+
+            if (foreignGetSituation)
+            {
+                return true;
             }
 
             if (__instance.Dead || __instance.Destroyed || __instance.wasLeftBehindStartingPawn)
@@ -558,6 +614,83 @@ internal static class FastPawnPerTickHotspotsOpt
             {
                 CompatManager.RecordHit(FeatureId.FastPawnPerTickHotspots);
                 return true;
+            }
+
+            CompatManager.RecordSkip(FeatureId.FastPawnPerTickHotspots);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastPawnPerTickHotspots, ex);
+            return true;
+        }
+    }
+
+    private static bool IdlePatherTickPrefix(Pawn_PathFollower __instance)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastPawnPerTickHotspots))
+        {
+            return true;
+        }
+
+        try
+        {
+            Pawn? pawn = patherPawnRef!(__instance);
+            if (pawn == null)
+            {
+                return true;
+            }
+
+            if (pawn.RaceProps.doesntMove || __instance.debugDisabled)
+            {
+                CompatManager.RecordSkip(FeatureId.FastPawnPerTickHotspots);
+                return false;
+            }
+
+            if (patherMovingRef!(__instance) || __instance.curPath != null || __instance.curPathRequest != null)
+            {
+                return true;
+            }
+
+            bool noCollision = false;
+            if (!foreignShouldCollide
+                && !pawn.IsMutant
+                && (pawn.Downed || pawn.Dead || (pawn.mindState != null && !pawn.mindState.anyCloseHostilesRecently)))
+            {
+                noCollision = true;
+            }
+            else if (pawn.Spawned && __instance.nextCell == pawn.Position && pawn.Map is { } map && pawn.Position.InBounds(map))
+            {
+                List<Thing> things = map.thingGrid.ThingsListAtFast(pawn.Position);
+                bool hasOtherPawn = false;
+                for (int i = 0; i < things.Count; i++)
+                {
+                    if (things[i] is Pawn other && other != pawn)
+                    {
+                        hasOtherPawn = true;
+                        break;
+                    }
+                }
+                if (!hasOtherPawn)
+                {
+                    noCollision = true;
+                }
+            }
+
+            if (!noCollision)
+            {
+                return true;
+            }
+
+            ref bool cachedCollide = ref patherCachedCollideRef!(__instance);
+            ref Pawn? lastBlocker = ref patherLastBlockerRef!(__instance);
+            if (cachedCollide || lastBlocker != null)
+            {
+                if (pawn.stances == null || !pawn.stances.FullBodyBusy)
+                {
+                    cachedCollide = false;
+                    lastBlocker = null;
+                }
             }
 
             CompatManager.RecordSkip(FeatureId.FastPawnPerTickHotspots);

@@ -46,8 +46,8 @@ internal static class FastFactionRelationLookupOpt
             new[] { typeof(Faction), typeof(bool) })
             ?? throw new InvalidOperationException("Faction.RelationWith not found.");
 
-        harmony.Patch(target, prefix: new HarmonyMethod(typeof(FastFactionRelationLookupOpt), nameof(RelationWithPrefix)));
-        CompatManager.RegisterGuard(FeatureId.FastFactionRelationLookup, target, GuardMode.StepAsideOnConflict);
+        harmony.Patch(target, prefix: new HarmonyMethod(typeof(FastFactionRelationLookupOpt), nameof(RelationWithPrefix)) { priority = Priority.Low });
+        CompatManager.RegisterGuard(FeatureId.FastFactionRelationLookup, target, GuardMode.StepAsideOnTranspilerOrLowerPrefix);
     }
 
     private static RelationIndex GetOrBuild(Faction faction, List<FactionRelation> list, int ver, int count)

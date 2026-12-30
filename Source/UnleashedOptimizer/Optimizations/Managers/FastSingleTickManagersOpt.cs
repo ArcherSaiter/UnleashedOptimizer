@@ -87,8 +87,13 @@ internal static class FastSingleTickManagersOpt
         if (mMapCompTick != null)
         {
             var hMapComp = new Harmony(baseId + ".mapcomp");
-            hMapComp.Patch(mMapCompTick, prefix: new HarmonyMethod(typeof(FastSingleTickManagersOpt), nameof(MapComponentTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.FastSingleTickManagers, mMapCompTick, GuardMode.StepAsideOnConflict, subHarmony: hMapComp);
+            hMapComp.Patch(mMapCompTick, prefix: new HarmonyMethod(typeof(FastSingleTickManagersOpt), nameof(MapComponentTickPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastSingleTickManagers,
+                mMapCompTick,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hMapComp);
             CompatManager.RegisterGuard(FeatureId.FastSingleTickManagers, AccessTools.DeclaredMethod(typeof(MapComponent), nameof(MapComponent.MapComponentTick)), GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hMapComp);
         }
 
@@ -99,8 +104,13 @@ internal static class FastSingleTickManagersOpt
         if (mWorldCompTick != null)
         {
             var hWorldComp = new Harmony(baseId + ".worldcomp");
-            hWorldComp.Patch(mWorldCompTick, prefix: new HarmonyMethod(typeof(FastSingleTickManagersOpt), nameof(WorldComponentTickPrefix)));
-            CompatManager.RegisterGuard(FeatureId.FastSingleTickManagers, mWorldCompTick, GuardMode.StepAsideOnConflict, subHarmony: hWorldComp);
+            hWorldComp.Patch(mWorldCompTick, prefix: new HarmonyMethod(typeof(FastSingleTickManagersOpt), nameof(WorldComponentTickPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastSingleTickManagers,
+                mWorldCompTick,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hWorldComp);
             CompatManager.RegisterGuard(FeatureId.FastSingleTickManagers, AccessTools.DeclaredMethod(typeof(WorldComponent), nameof(WorldComponent.WorldComponentTick)), GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hWorldComp);
         }
 

@@ -63,6 +63,7 @@ internal static class ActiveHediffIntervalTickOpt
         public Plan? CurrentPlan;
         public int DirtyGen;
         public int LastCleanSweepGen = -1;
+        public int NextPassiveSweepTick;
         public int PendingAgeDelta;
     }
 
@@ -79,6 +80,9 @@ internal static class ActiveHediffIntervalTickOpt
     private static AccessTools.FieldRef<List<Hediff>, int>? listVersionRef;
     private static HashSet<Hediff>? vanillaRemovedHediffs;
     private static Action<ImmunityHandler, int>? immunityTickIntervalFn;
+    private static MethodInfo? mHediffShouldRemove;
+    private static MethodInfo? mHediffWithCompsShouldRemove;
+    private static volatile bool foreignShouldRemove;
 
     private static int classEpoch = 1;
 
@@ -120,7 +124,7 @@ internal static class ActiveHediffIntervalTickOpt
 
         harmony.Patch(
             healthTickInterval,
-            prefix: new HarmonyMethod(typeof(ActiveHediffIntervalTickOpt), nameof(HealthTickIntervalPrefix)) { priority = Priority.Normal });
+            prefix: new HarmonyMethod(typeof(ActiveHediffIntervalTickOpt), nameof(HealthTickIntervalPrefix)) { priority = Priority.Low });
 
         // Mutation & save observers for exact ageTicks flushing and clean sweep tracking.
         PatchPrefix(harmony, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.DirtyCache)), nameof(OnDirtyCachePrefix));
@@ -129,19 +133,30 @@ internal static class ActiveHediffIntervalTickOpt
         PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(Pawn_HealthTracker), nameof(Pawn_HealthTracker.Notify_HediffChanged)), nameof(OnHealthNotifyPostfix));
         PatchPostfix(harmony, AccessTools.PropertySetter(typeof(Hediff), nameof(Hediff.Severity)), nameof(OnSeveritySetPostfix));
 
-        // Allowlist WOWGAG's priority-800 parallel pawn tick gate.
-        CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, healthTickInterval, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch");
+        // Allowlist WOWGAG's priority-800 parallel pawn tick gate and run at Priority.Low so higher-priority foreign prefixes execute first.
+        CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, healthTickInterval, GuardMode.StepAsideOnTranspilerOrLowerPrefix, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
+
+        mHediffShouldRemove = AccessTools.DeclaredMethod(typeof(Hediff), "get_" + nameof(Hediff.ShouldRemove));
+        mHediffWithCompsShouldRemove = AccessTools.DeclaredMethod(typeof(HediffWithComps), "get_" + nameof(HediffWithComps.ShouldRemove));
 
         CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, AccessTools.DeclaredMethod(typeof(Hediff), nameof(Hediff.TickInterval), new[] { typeof(int) }), GuardMode.StepAsideOnAnyForeignPatch);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, AccessTools.DeclaredMethod(typeof(Hediff), nameof(Hediff.PostTickInterval), new[] { typeof(int) }), GuardMode.StepAsideOnAnyForeignPatch);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, AccessTools.DeclaredMethod(typeof(HediffWithComps), nameof(HediffWithComps.PostTickInterval), new[] { typeof(int) }), GuardMode.StepAsideOnAnyForeignPatch);
-        CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, AccessTools.DeclaredMethod(typeof(Hediff), "get_" + nameof(Hediff.ShouldRemove)), GuardMode.StepAsideOnAnyForeignPatch);
-        CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, AccessTools.DeclaredMethod(typeof(HediffWithComps), "get_" + nameof(HediffWithComps.ShouldRemove)), GuardMode.StepAsideOnAnyForeignPatch);
+        CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, mHediffShouldRemove, GuardMode.ObserveCoexist);
+        CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, mHediffWithCompsShouldRemove, GuardMode.ObserveCoexist);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, AccessTools.DeclaredMethod(typeof(HediffComp), nameof(HediffComp.CompPostTickInterval)), GuardMode.StepAsideOnAnyForeignPatch);
         CompatManager.RegisterGuard(FeatureId.ActiveHediffIntervalTick, AccessTools.DeclaredMethod(typeof(HediffComp), "get_" + nameof(HediffComp.CompShouldRemove)), GuardMode.StepAsideOnAnyForeignPatch);
 
+        RefreshForeignShouldRemove();
+        WppResumeBridge.EnsureInitialized();
         CompatManager.OnAuditCompleted += ResetClassification;
         GameLifecycleHooks.OnSessionReset += ResetClassification;
+    }
+
+    private static void RefreshForeignShouldRemove()
+    {
+        foreignShouldRemove = ReflectionUtil.HasForeignPatch(mHediffShouldRemove)
+            || ReflectionUtil.HasForeignPatch(mHediffWithCompsShouldRemove);
     }
 
     private static void PatchPrefix(Harmony h, MethodInfo? m, string handler)
@@ -156,6 +171,7 @@ internal static class ActiveHediffIntervalTickOpt
 
     private static void ResetClassification()
     {
+        RefreshForeignShouldRemove();
         HediffFlagsCache.Clear();
         CompFlagsCache.Clear();
         DefIntervalActiveCache.Clear();
@@ -241,7 +257,7 @@ internal static class ActiveHediffIntervalTickOpt
                 && ((mRemove.DeclaringType != typeof(Hediff)
                         && mRemove.DeclaringType != typeof(HediffWithComps)
                         && mRemove.DeclaringType != typeof(Hediff_MissingPart))
-                    || ReflectionUtil.HasForeignPatch(mRemove));
+                    || (mRemove.DeclaringType == typeof(Hediff_MissingPart) && ReflectionUtil.HasForeignPatch(mRemove)));
 
             return new HediffIntervalFlags(tickInt, isInj, postInt, remove);
         });
@@ -457,7 +473,7 @@ internal static class ActiveHediffIntervalTickOpt
 
                 hasInjury = plan.HasAnyInjury;
 
-                if (plan.PassiveAgeOnly.Length > 0)
+                if (plan.PassiveAgeOnly.Length > 0 && !WppResumeBridge.IsResumingPawn(pawn))
                 {
                     int newPending = Interlocked.Add(ref state.PendingAgeDelta, delta);
                     if (newPending >= 250)
@@ -494,11 +510,16 @@ internal static class ActiveHediffIntervalTickOpt
 
                         try
                         {
-                            h.TickInterval(delta);
-                            h.PostTickInterval(delta);
+                            WppResumeBridge.HTickInt(h, delta);
+                            WppResumeBridge.HPostTickInt(h, delta);
                         }
                         catch (Exception ex)
                         {
+                            if (ReflectionUtil.IsWppMainOnlyException(ex))
+                            {
+                                localRemoved?.Clear();
+                                throw;
+                            }
                             Log.Error($"Exception interval ticking hediff {h.ToStringSafe()} for pawn {pawn.ToStringSafe()}. Removing hediff... Exception: {ex}");
                             try
                             {
@@ -507,6 +528,11 @@ internal static class ActiveHediffIntervalTickOpt
                             }
                             catch (Exception ex2)
                             {
+                                if (ReflectionUtil.IsWppMainOnlyException(ex2))
+                                {
+                                    localRemoved?.Clear();
+                                    throw;
+                                }
                                 Log.Error($"Error while removing hediff: {ex2}");
                             }
                         }
@@ -525,27 +551,30 @@ internal static class ActiveHediffIntervalTickOpt
                     CompatManager.RecordSkip(FeatureId.ActiveHediffIntervalTick);
                 }
 
+                int nowTick = GenTicks.TicksGame;
+                bool extShouldRemove = foreignShouldRemove;
                 bool needPassiveSweep = dirtyGen != Volatile.Read(ref state.LastCleanSweepGen)
-                    || ((GenTicks.TicksGame + pawn.thingIDNumber) & 15) == 0;
+                    || nowTick >= Volatile.Read(ref state.NextPassiveSweepTick);
 
                 if (needPassiveSweep)
                 {
                     for (int i = hediffs.Count - 1; i >= 0; i--)
                     {
                         Hediff h = hediffs[i];
-                        if (h.ShouldRemove)
+                        if (WppResumeBridge.CheckShouldRemove(h))
                         {
                             __instance.RemoveHediff(h);
                         }
                     }
                     Volatile.Write(ref state.LastCleanSweepGen, dirtyGen);
+                    Volatile.Write(ref state.NextPassiveSweepTick, nowTick + (extShouldRemove ? 30 : 120));
                 }
                 else
                 {
                     for (int i = active.Length - 1; i >= 0; i--)
                     {
                         Hediff h = active[i];
-                        if (h.ShouldRemove && hediffs.Contains(h))
+                        if (WppResumeBridge.CheckShouldRemove(h) && hediffs.Contains(h))
                         {
                             __instance.RemoveHediff(h);
                         }
@@ -553,7 +582,7 @@ internal static class ActiveHediffIntervalTickOpt
                     for (int i = dynRemove.Length - 1; i >= 0; i--)
                     {
                         Hediff h = dynRemove[i];
-                        if (h.ShouldRemove && hediffs.Contains(h))
+                        if (WppResumeBridge.CheckShouldRemove(h) && hediffs.Contains(h))
                         {
                             __instance.RemoveHediff(h);
                         }
@@ -570,7 +599,7 @@ internal static class ActiveHediffIntervalTickOpt
                 return false;
             }
 
-            immunityTickIntervalFn!(__instance.immunity, delta);
+            WppResumeBridge.Immunity(__instance.immunity, delta, immunityTickIntervalFn!);
 
             if (pawn.Spawned && pawn.Crawling && pawn.MapHeld.reservationManager.IsReservedAndRespected(pawn, pawn))
             {
@@ -605,13 +634,19 @@ internal static class ActiveHediffIntervalTickOpt
                     }
 
                     List<Hediff_Injury> injuries = tlInjuries ??= new List<Hediff_Injury>(8);
-                    hs.GetHediffs(ref injuries, static h => h.CanHealNaturally());
-                    if (injuries.Count > 0)
+                    try
                     {
-                        injuries.RandomElement().Heal(healPerDay * pawn.HealthScale * 0.01f * pawn.GetStatValue(StatDefOf.InjuryHealingFactor));
-                        healed = true;
+                        hs.GetHediffs(ref injuries, static h => h.CanHealNaturally());
+                        if (injuries.Count > 0)
+                        {
+                            WppResumeBridge.Heal1(injuries.RandomElement(), healPerDay * pawn.HealthScale * 0.01f * pawn.GetStatValue(StatDefOf.InjuryHealingFactor));
+                            healed = true;
+                        }
                     }
-                    injuries.Clear();
+                    finally
+                    {
+                        injuries.Clear();
+                    }
                 }
 
                 if (hs.HasTendedAndHealingInjury())
@@ -620,16 +655,22 @@ internal static class ActiveHediffIntervalTickOpt
                     if (food == null || !food.Starving)
                     {
                         List<Hediff_Injury> injuries = tlInjuries ??= new List<Hediff_Injury>(8);
-                        hs.GetHediffs(ref injuries, static h => h.CanHealFromTending());
-                        if (injuries.Count > 0)
+                        try
                         {
-                            Hediff_Injury inj = injuries.RandomElement();
-                            float tendQual = inj.TryGetComp<HediffComp_TendDuration>().tendQuality;
-                            float mult = GenMath.LerpDouble(0f, 1f, 0.5f, 1.5f, Mathf.Clamp01(tendQual));
-                            inj.Heal(8f * mult * pawn.HealthScale * 0.01f * pawn.GetStatValue(StatDefOf.InjuryHealingFactor));
-                            healed = true;
+                            hs.GetHediffs(ref injuries, static h => h.CanHealFromTending());
+                            if (injuries.Count > 0)
+                            {
+                                Hediff_Injury inj = injuries.RandomElement();
+                                float tendQual = inj.TryGetComp<HediffComp_TendDuration>().tendQuality;
+                                float mult = GenMath.LerpDouble(0f, 1f, 0.5f, 1.5f, Mathf.Clamp01(tendQual));
+                                WppResumeBridge.Heal2(inj, 8f * mult * pawn.HealthScale * 0.01f * pawn.GetStatValue(StatDefOf.InjuryHealingFactor));
+                                healed = true;
+                            }
                         }
-                        injuries.Clear();
+                        finally
+                        {
+                            injuries.Clear();
+                        }
                     }
                 }
 
@@ -640,7 +681,7 @@ internal static class ActiveHediffIntervalTickOpt
             }
 
             // Anomaly regeneration every 15 ticks.
-            if (ModsConfig.AnomalyActive && (pawn.RaceProps.IsFlesh || pawn.RaceProps.IsAnomalyEntity) && pawn.IsHashIntervalTick(15, delta) && hs.HasRegeneration)
+            if (ModsConfig.AnomalyActive && (pawn.RaceProps.IsFlesh || pawn.RaceProps.IsAnomalyEntity) && pawn.IsHashIntervalTick(15, delta) && WppResumeBridge.HasRegen(hs))
             {
                 float regen = 0f;
                 for (int i = 0; i < hediffs.Count; i++)
@@ -655,47 +696,59 @@ internal static class ActiveHediffIntervalTickOpt
                 if (regen > 0f)
                 {
                     List<Hediff_Injury> injuries = tlInjuries ??= new List<Hediff_Injury>(8);
-                    hs.GetHediffs(ref injuries, static _ => true);
-                    for (int i = 0; i < injuries.Count; i++)
+                    try
                     {
-                        Hediff_Injury inj = injuries[i];
-                        float take = Mathf.Min(regen, inj.Severity);
-                        regen -= take;
-                        inj.Heal(take);
-                        hs.Notify_Regenerated(take);
-                        if (regen <= 0f)
+                        hs.GetHediffs(ref injuries, static _ => true);
+                        for (int i = 0; i < injuries.Count; i++)
                         {
-                            break;
-                        }
-                    }
-
-                    if (regen > 0f)
-                    {
-                        List<Hediff_MissingPart> missing = tlMissing ??= new List<Hediff_MissingPart>(4);
-                        hs.GetHediffs(ref missing, h =>
-                        {
-                            if (h.Part?.parent == null) return false;
-                            for (int k = 0; k < injuries.Count; k++)
+                            Hediff_Injury inj = injuries[i];
+                            float take = Mathf.Min(regen, inj.Severity);
+                            regen -= take;
+                            inj.Heal(take);
+                            hs.Notify_Regenerated(take);
+                            if (regen <= 0f)
                             {
-                                if (injuries[k].Part == h.Part.parent) return false;
+                                break;
                             }
-                            return hs.GetFirstHediffMatchingPart<Hediff_MissingPart>(h.Part.parent) == null
-                                && hs.GetFirstHediffMatchingPart<Hediff_AddedPart>(h.Part.parent) == null;
-                        });
-
-                        if (missing.Count > 0)
-                        {
-                            Hediff_MissingPart first = missing[0];
-                            BodyPartRecord part = first.Part;
-                            __instance.RemoveHediff(first);
-                            Hediff added = __instance.AddHediff(HediffDefOf.Misc, part);
-                            float partHp = hs.GetPartHealth(part);
-                            added.Severity = Mathf.Max(partHp - 1f, partHp * 0.9f);
-                            hs.Notify_Regenerated(partHp - added.Severity);
                         }
-                        missing.Clear();
+
+                        if (regen > 0f)
+                        {
+                            List<Hediff_MissingPart> missing = tlMissing ??= new List<Hediff_MissingPart>(4);
+                            try
+                            {
+                                hs.GetHediffs(ref missing, h =>
+                                {
+                                    if (h.Part?.parent == null) return false;
+                                    for (int k = 0; k < injuries.Count; k++)
+                                    {
+                                        if (injuries[k].Part == h.Part.parent) return false;
+                                    }
+                                    return hs.GetFirstHediffMatchingPart<Hediff_MissingPart>(h.Part.parent) == null
+                                        && hs.GetFirstHediffMatchingPart<Hediff_AddedPart>(h.Part.parent) == null;
+                                });
+
+                                if (missing.Count > 0)
+                                {
+                                    Hediff_MissingPart first = missing[0];
+                                    BodyPartRecord part = first.Part;
+                                    __instance.RemoveHediff(first);
+                                    Hediff added = __instance.AddHediff(HediffDefOf.Misc, part);
+                                    float partHp = hs.GetPartHealth(part);
+                                    added.Severity = Mathf.Max(partHp - 1f, partHp * 0.9f);
+                                    hs.Notify_Regenerated(partHp - added.Severity);
+                                }
+                            }
+                            finally
+                            {
+                                missing.Clear();
+                            }
+                        }
                     }
-                    injuries.Clear();
+                    finally
+                    {
+                        injuries.Clear();
+                    }
                 }
             }
 
@@ -736,7 +789,7 @@ internal static class ActiveHediffIntervalTickOpt
                     List<HediffGiver> givers = giverSets[i].hediffGivers;
                     for (int j = 0; j < givers.Count; j++)
                     {
-                        givers[j].OnIntervalPassed(pawn, null);
+                        WppResumeBridge.Giver(givers[j], pawn, null);
                         if (pawn.Dead)
                         {
                             return false;

@@ -60,7 +60,21 @@ public enum FeatureId
     FastTraderStockGen = 53,
     FastPawnGeneration = 54,
     FastPawnIntervalAndThink = 55,
-    FastIdleWorkSearch = 56
+    FastIdleWorkSearch = 56,
+    FastGameLookupCaches = 57,
+    DormantStaticThingTick = 58,
+    FastPawnDeepTick = 59,
+    FastWorldManagers = 60,
+    FusedPawnTick = 61,
+    SmartPawnCadence = 62,
+    FastMapPrePostTick = 63,
+    FastPawnIntervalHotspots = 64,
+    FastPathFinder = 65,
+    FastReservationIndex = 66,
+    FastGlowGrid = 67,
+    FastBillIngredientSearch = 68,
+    FastSituationalThoughts = 69,
+    FastAttackTargetSearch = 70
 }
 
 public enum FeatureTab
@@ -108,7 +122,7 @@ public sealed class FeatureMeta
 
 public static class FeatureRegistry
 {
-    public const int Count = 57;
+    public const int Count = 71;
 
     public static readonly FeatureMeta[] All =
     [
@@ -124,7 +138,7 @@ public static class FeatureRegistry
 
         new FeatureMeta(FeatureId.BillProductCountCache, FeatureTab.ColonyAI, "BillProductCountCache", isLossless: false),
         new FeatureMeta(FeatureId.PeacefulHostilityReject, FeatureTab.ColonyAI, "PeacefulHostilityReject", isLossless: true),
-        new FeatureMeta(FeatureId.RoomStatsAndTemp, FeatureTab.ColonyAI, "RoomStatsAndTemp", isLossless: true),
+        new FeatureMeta(FeatureId.RoomStatsAndTemp, FeatureTab.ColonyAI, "RoomStatsAndTemp", isLossless: false),
         new FeatureMeta(FeatureId.ApparelOptimizePreFilter, FeatureTab.ColonyAI, "ApparelOptimizePreFilter", isLossless: true, requiresRestartForIL: true),
 
         new FeatureMeta(FeatureId.QuestAndTaleTick, FeatureTab.Managers, "QuestAndTaleTick", isLossless: true),
@@ -169,12 +183,12 @@ public static class FeatureRegistry
         new FeatureMeta(FeatureId.FastRoomSizeAndNeeds, FeatureTab.ColonyAI, "FastRoomSizeAndNeeds", isLossless: true),
 
         new FeatureMeta(FeatureId.FastBuildingAndComponent, FeatureTab.Managers, "FastBuildingAndComponent", isLossless: true),
-        new FeatureMeta(FeatureId.FastPassiveThingComps, FeatureTab.Managers, "FastPassiveThingComps", isLossless: true),
-        new FeatureMeta(FeatureId.SafeThingTickThrottle, FeatureTab.Managers, "SafeThingTickThrottle", isLossless: false),
-
         new FeatureMeta(FeatureId.FastSoundEngine, FeatureTab.MediaUI, "FastSoundEngine", isLossless: true),
         new FeatureMeta(FeatureId.FastOverlayAndFleck, FeatureTab.MediaUI, "FastOverlayAndFleck", isLossless: true),
         new FeatureMeta(FeatureId.FastMinorUIReadouts, FeatureTab.MediaUI, "FastMinorUIReadouts", isLossless: false),
+
+        new FeatureMeta(FeatureId.FastPassiveThingComps, FeatureTab.Managers, "FastPassiveThingComps", isLossless: true),
+        new FeatureMeta(FeatureId.SafeThingTickThrottle, FeatureTab.Managers, "SafeThingTickThrottle", isLossless: false),
 
         new FeatureMeta(FeatureId.FastPlantTickAndGrowth, FeatureTab.Managers, "FastPlantTickAndGrowth", isLossless: false),
         new FeatureMeta(FeatureId.FastWildPlantAndVisuals, FeatureTab.Managers, "FastWildPlantAndVisuals", isLossless: false),
@@ -185,7 +199,21 @@ public static class FeatureRegistry
         new FeatureMeta(FeatureId.FastTraderStockGen, FeatureTab.Managers, "FastTraderStockGen", isLossless: true),
         new FeatureMeta(FeatureId.FastPawnGeneration, FeatureTab.ColonyAI, "FastPawnGeneration", isLossless: true),
         new FeatureMeta(FeatureId.FastPawnIntervalAndThink, FeatureTab.PawnTicks, "FastPawnIntervalAndThink", isLossless: true),
-        new FeatureMeta(FeatureId.FastIdleWorkSearch, FeatureTab.ColonyAI, "FastIdleWorkSearch", isLossless: false)
+        new FeatureMeta(FeatureId.FastIdleWorkSearch, FeatureTab.ColonyAI, "FastIdleWorkSearch", isLossless: false),
+        new FeatureMeta(FeatureId.FastGameLookupCaches, FeatureTab.Lookups, "FastGameLookupCaches", isLossless: true),
+        new FeatureMeta(FeatureId.DormantStaticThingTick, FeatureTab.Managers, "DormantStaticThingTick", isLossless: true),
+        new FeatureMeta(FeatureId.FastPawnDeepTick, FeatureTab.PawnTicks, "FastPawnDeepTick", isLossless: true),
+        new FeatureMeta(FeatureId.FastWorldManagers, FeatureTab.Managers, "FastWorldManagers", isLossless: true),
+        new FeatureMeta(FeatureId.FusedPawnTick, FeatureTab.PawnTicks, "FusedPawnTick", isLossless: true),
+        new FeatureMeta(FeatureId.SmartPawnCadence, FeatureTab.PawnTicks, "SmartPawnCadence", isLossless: false),
+        new FeatureMeta(FeatureId.FastMapPrePostTick, FeatureTab.Managers, "FastMapPrePostTick", isLossless: true),
+        new FeatureMeta(FeatureId.FastPawnIntervalHotspots, FeatureTab.PawnTicks, "FastPawnIntervalHotspots", isLossless: true),
+        new FeatureMeta(FeatureId.FastPathFinder, FeatureTab.Managers, "FastPathFinder", isLossless: true),
+        new FeatureMeta(FeatureId.FastReservationIndex, FeatureTab.Lookups, "FastReservationIndex", isLossless: true),
+        new FeatureMeta(FeatureId.FastGlowGrid, FeatureTab.Managers, "FastGlowGrid", isLossless: true),
+        new FeatureMeta(FeatureId.FastBillIngredientSearch, FeatureTab.ColonyAI, "FastBillIngredientSearch", isLossless: true),
+        new FeatureMeta(FeatureId.FastSituationalThoughts, FeatureTab.ColonyAI, "FastSituationalThoughts", isLossless: true),
+        new FeatureMeta(FeatureId.FastAttackTargetSearch, FeatureTab.ColonyAI, "FastAttackTargetSearch", isLossless: true)
     ];
 
     public static FeatureMeta Get(FeatureId id) => All[(int)id];

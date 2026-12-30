@@ -40,6 +40,7 @@ internal static class TieredStatCacheOpt
     {
         public bool ShouldStore;
         public bool DepthEntered;
+        public bool BypassEntered;
         public StatDef Stat;
         public Thing Thing;
         public int CapturedEpoch;
@@ -134,6 +135,28 @@ internal static class TieredStatCacheOpt
         typeof(StatPart_Hyperlinks)
     };
 
+    private static readonly HashSet<Type> SafeStatWorkerSubclasses = new()
+    {
+        typeof(StatWorker_ShootingAccuracy),
+        typeof(StatWorker_MeleeDPS),
+        typeof(StatWorker_MeleeAverageDPS),
+        typeof(StatWorker_MeleeAverageArmorPenetration),
+        typeof(StatWorker_MeleeDamageAmount),
+        typeof(StatWorker_MeleeArmorPenetration),
+        typeof(StatWorker_CaravanRidingSpeedFactor),
+        typeof(StatWorker_SuppressionFallRate),
+        typeof(StatWorker_VacuumResistance),
+        typeof(StatWorker_Mechanitor),
+        typeof(StatWorker_MinimumHandlingSkill),
+        typeof(StatWorker_PsyfocusCost),
+        typeof(StatWorker_SurgerySuccessChanceFactor),
+        typeof(StatWorker_MeatAmount),
+        typeof(StatWorker_LeatherAmount),
+        typeof(StatWorker_ForagedNutritionPerDay),
+        typeof(StatWorker_Wildness),
+        typeof(StatWorker_MechEnergyLossPerHP)
+    };
+
     private static readonly ConditionalWeakTable<Thing, ThingStatTable> Tables = new();
     private static byte[]? tierByStatIndex;
     private static bool cachedForModdedParts;
@@ -151,6 +174,9 @@ internal static class TieredStatCacheOpt
 
     [ThreadStatic]
     private static int tlDepth;
+
+    [ThreadStatic]
+    private static int tlBypassDepth;
 
     [ThreadStatic]
     private static Thing? tlLastThing;
@@ -180,14 +206,28 @@ internal static class TieredStatCacheOpt
         harmony.Patch(
             getValue,
             prefix: new HarmonyMethod(typeof(TieredStatCacheOpt), nameof(GetValuePrefix)) { priority = Priority.Low },
-            postfix: new HarmonyMethod(typeof(TieredStatCacheOpt), nameof(GetValuePostfix)) { priority = Priority.High });
+            postfix: new HarmonyMethod(typeof(TieredStatCacheOpt), nameof(GetValuePostfix)) { priority = Priority.High },
+            finalizer: new HarmonyMethod(typeof(TieredStatCacheOpt), nameof(GetValueFinalizer)));
 
-        // Guard GetValue(Thing, bool, int) allowing WOWGAG's GppStatCache; also step aside if StatRequest overload is hijacked (e.g. MissileGirl).
-        CompatManager.RegisterGuard(FeatureId.TieredStatCache, getValue, GuardMode.StepAsideOnConflict, allowOwnerPrefix: "wowgag.guiperformancepatch");
-        CompatManager.RegisterGuard(
-            FeatureId.TieredStatCache,
-            AccessTools.DeclaredMethod(typeof(StatWorker), nameof(StatWorker.GetValue), new[] { typeof(StatRequest), typeof(bool) }),
-            GuardMode.StepAsideOnConflict);
+        // Guard GetValue(Thing, bool, int) allowing WOWGAG's GppStatCache.
+        CompatManager.RegisterGuard(FeatureId.TieredStatCache, getValue, GuardMode.StepAsideOnConflict, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
+
+        MethodInfo? getValueReq = AccessTools.DeclaredMethod(typeof(StatWorker), nameof(StatWorker.GetValue), new[] { typeof(StatRequest), typeof(bool) });
+        if (getValueReq != null)
+        {
+            var hReq = new Harmony(FeatureRegistry.Get(FeatureId.TieredStatCache).SubId + ".statreq");
+            hReq.Patch(
+                getValueReq,
+                prefix: new HarmonyMethod(typeof(TieredStatCacheOpt), nameof(GetValueReqPrefix)) { priority = Priority.Low },
+                postfix: new HarmonyMethod(typeof(TieredStatCacheOpt), nameof(GetValuePostfix)) { priority = Priority.High },
+                finalizer: new HarmonyMethod(typeof(TieredStatCacheOpt), nameof(GetValueFinalizer)));
+            CompatManager.RegisterGuard(
+                FeatureId.TieredStatCache,
+                getValueReq,
+                GuardMode.StepAsideOnTranspilerOrLowerPrefix,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hReq);
+        }
 
         // Event-driven invalidators (pure postfixes).
         PatchPostfix(harmony, AccessTools.DeclaredMethod(typeof(HediffSet), nameof(HediffSet.DirtyCache)), nameof(OnHediffSetDirty));
@@ -330,18 +370,30 @@ internal static class TieredStatCacheOpt
 
     private static byte ClassifyStat(StatDef stat, bool cacheModdedParts)
     {
-        if (stat.immutable || stat.workerClass != typeof(StatWorker) || stat == StatDefOf.Mass)
+        if (stat.immutable || stat == StatDefOf.Mass)
         {
             return TierBypass;
+        }
+
+        byte tier = TierEvent;
+        if (stat.workerClass != typeof(StatWorker))
+        {
+            if (SafeStatWorkerSubclasses.Contains(stat.workerClass))
+            {
+                tier = TierShort;
+            }
+            else
+            {
+                return TierBypass;
+            }
         }
 
         List<StatPart>? parts = stat.parts;
         if (parts == null || parts.Count == 0)
         {
-            return TierEvent;
+            return tier;
         }
 
-        byte tier = TierEvent;
         for (int i = 0; i < parts.Count; i++)
         {
             StatPart? part = parts[i];
@@ -376,6 +428,31 @@ internal static class TieredStatCacheOpt
     private static int GetIdeoId(Thing thing)
     {
         return thing is Pawn { Ideo: { } ideo } ? ideo.currentCacheId : 0;
+    }
+
+    private static bool GetValueReqPrefix(
+        StatWorker __instance,
+        StatRequest req,
+        bool applyPostProcess,
+        ref float __result,
+        out CallState __state)
+    {
+        __state = default;
+        if (!CompatManager.IsActive(FeatureId.TieredStatCache))
+        {
+            return true;
+        }
+        if (tlDepth != 0
+            || tlBypassDepth != 0
+            || !req.HasThing
+            || req.Thing == null
+            || req.Pawn != null
+            || req.Faction != null
+            || !applyPostProcess)
+        {
+            return true;
+        }
+        return GetValuePrefix(__instance, req.Thing, applyPostProcess: true, cacheStaleAfterTicks: -1, ref __result, out __state);
     }
 
     private static bool GetValuePrefix(
@@ -428,6 +505,8 @@ internal static class TieredStatCacheOpt
             byte tier = tiers[statIdx];
             if (tier == TierBypass)
             {
+                tlBypassDepth++;
+                __state.BypassEntered = true;
                 return true;
             }
 
@@ -518,9 +597,15 @@ internal static class TieredStatCacheOpt
 
     private static void GetValuePostfix(float __result, ref CallState __state)
     {
+        if (__state.BypassEntered)
+        {
+            tlBypassDepth = Math.Max(0, tlBypassDepth - 1);
+            __state.BypassEntered = false;
+        }
         if (__state.DepthEntered)
         {
             tlDepth = Math.Max(0, tlDepth - 1);
+            __state.DepthEntered = false;
         }
         if (!__state.ShouldStore || float.IsNaN(__result))
         {
@@ -539,11 +624,9 @@ internal static class TieredStatCacheOpt
             int statIdx = __state.Stat.index;
             ref CacheSlot slot = ref tbl.Slots[statIdx & SlotMask];
 
-            int s0 = Interlocked.Increment(ref slot.Seq);
-            if ((s0 & 1) == 0)
+            int s0 = Volatile.Read(ref slot.Seq);
+            if ((s0 & 1) != 0 || Interlocked.CompareExchange(ref slot.Seq, s0 + 1, s0) != s0)
             {
-                // Concurrent writer raced; mark odd and proceed or skip write cleanly.
-                Interlocked.Decrement(ref slot.Seq);
                 return;
             }
 
@@ -554,11 +637,27 @@ internal static class TieredStatCacheOpt
             slot.GlobalGen = __state.CapturedGlobalGen;
             slot.Value = __result;
             Thread.MemoryBarrier();
-            Volatile.Write(ref slot.Seq, s0 + 1);
+            Volatile.Write(ref slot.Seq, s0 + 2);
         }
         catch (Exception ex)
         {
             CompatManager.ReportRuntimeError(FeatureId.TieredStatCache, ex);
         }
+    }
+
+    private static Exception? GetValueFinalizer(Exception? __exception, ref CallState __state)
+    {
+        if (__state.BypassEntered)
+        {
+            tlBypassDepth = Math.Max(0, tlBypassDepth - 1);
+            __state.BypassEntered = false;
+        }
+        if (__state.DepthEntered)
+        {
+            tlDepth = Math.Max(0, tlDepth - 1);
+            __state.DepthEntered = false;
+            __state.ShouldStore = false;
+        }
+        return __exception;
     }
 }

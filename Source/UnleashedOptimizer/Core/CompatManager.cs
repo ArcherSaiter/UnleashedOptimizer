@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using HarmonyLib;
@@ -15,7 +16,9 @@ public enum GuardMode
     StepAsideOnConflict,
     StepAsideOnAnyForeignPatch,
     ObserveCoexist,
-    StepAsideOnSkippingPrefix
+    StepAsideOnSkippingPrefix,
+    StepAsideOnTranspilerOrLowerPrefix,
+    StepAsideOnLowerPrefix
 }
 
 public sealed class FeatureRuntimeState
@@ -275,7 +278,11 @@ public static class CompatManager
             GuardEntry entry = snapshot[i];
             int idx = (int)entry.Feature;
             FeatureRuntimeState state = States[idx];
-            if (!state.PatchInstalled || state.Tripped)
+            if (!state.PatchInstalled || state.Tripped || state.SteppedAside)
+            {
+                continue;
+            }
+            if (entry.SubHarmony != null && subHarmoniesUnpatched.Contains(entry.SubHarmony.Id))
             {
                 continue;
             }
@@ -295,13 +302,34 @@ public static class CompatManager
                 continue;
             }
 
+            string? ourOwnerId = entry.SubHarmony != null
+                ? entry.SubHarmony.Id
+                : FeatureHarmonies[idx]?.Id;
+            int ourMinPrefixPriority = Priority.Low;
+            if ((entry.Mode == GuardMode.StepAsideOnTranspilerOrLowerPrefix || entry.Mode == GuardMode.StepAsideOnLowerPrefix)
+                && patchInfo.Prefixes != null)
+            {
+                int minPrio = int.MaxValue;
+                foreach (Patch p in patchInfo.Prefixes)
+                {
+                    if (IsOurPatchOwner(p.owner, ourOwnerId) && p.priority < minPrio)
+                    {
+                        minPrio = p.priority;
+                    }
+                }
+                if (minPrio != int.MaxValue)
+                {
+                    ourMinPrefixPriority = minPrio;
+                }
+            }
+
             var conflicts = new List<string>();
             var neighbors = new List<string>();
 
-            InspectPatches(patchInfo.Transpilers, "Transpiler", entry, isTranspiler: true, isPrefix: false, conflicts, neighbors);
-            InspectPatches(patchInfo.Prefixes, "Prefix", entry, isTranspiler: false, isPrefix: true, conflicts, neighbors);
-            InspectPatches(patchInfo.Postfixes, "Postfix", entry, isTranspiler: false, isPrefix: false, conflicts, neighbors);
-            InspectPatches(patchInfo.Finalizers, "Finalizer", entry, isTranspiler: false, isPrefix: false, conflicts, neighbors);
+            InspectPatches(patchInfo.Transpilers, "Transpiler", entry, isTranspiler: true, isPrefix: false, ourMinPrefixPriority, ourOwnerId, conflicts, neighbors);
+            InspectPatches(patchInfo.Prefixes, "Prefix", entry, isTranspiler: false, isPrefix: true, ourMinPrefixPriority, ourOwnerId, conflicts, neighbors);
+            InspectPatches(patchInfo.Postfixes, "Postfix", entry, isTranspiler: false, isPrefix: false, ourMinPrefixPriority, ourOwnerId, conflicts, neighbors);
+            InspectPatches(patchInfo.Finalizers, "Finalizer", entry, isTranspiler: false, isPrefix: false, ourMinPrefixPriority, ourOwnerId, conflicts, neighbors);
 
             string methodLabel = (entry.Method.DeclaringType != null ? entry.Method.DeclaringType.Name + "." : "") + entry.Method.Name;
 
@@ -378,12 +406,50 @@ public static class CompatManager
         OnAuditCompleted?.Invoke();
     }
 
+    private static bool IsOurPatchOwner(string? owner, string? exactOwnerId)
+    {
+        if (string.IsNullOrEmpty(owner))
+        {
+            return false;
+        }
+        if (!string.IsNullOrEmpty(exactOwnerId))
+        {
+            return string.Equals(owner, exactOwnerId, StringComparison.Ordinal);
+        }
+        return owner.StartsWith("unleashed.optimizer", StringComparison.Ordinal);
+    }
+
+    private static bool RequestsAfterOwner(Patch p, string? ourOwnerId)
+    {
+        string[]? after = p.after;
+        if (after == null || after.Length == 0)
+        {
+            return false;
+        }
+        for (int i = 0; i < after.Length; i++)
+        {
+            string id = after[i];
+            if (string.IsNullOrEmpty(id))
+            {
+                continue;
+            }
+            if ((!string.IsNullOrEmpty(ourOwnerId) && string.Equals(id, ourOwnerId, StringComparison.Ordinal))
+                || id.StartsWith("unleashed.optimizer", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void InspectPatches(
         IReadOnlyCollection<Patch>? patches,
         string kind,
         GuardEntry entry,
         bool isTranspiler,
         bool isPrefix,
+        int ourMinPrefixPriority,
+        string? ourOwnerId,
         List<string> conflicts,
         List<string> neighbors)
     {
@@ -403,7 +469,7 @@ public static class CompatManager
             {
                 continue;
             }
-            if (!string.IsNullOrEmpty(entry.AllowOwnerPrefix) && owner.StartsWith(entry.AllowOwnerPrefix, StringComparison.Ordinal))
+            if (ReflectionUtil.MatchesAllowPrefix(owner, entry.AllowOwnerPrefix))
             {
                 string allowTag = $"{owner} ({kind}, allowed)";
                 if (!neighbors.Contains(allowTag))
@@ -414,6 +480,7 @@ public static class CompatManager
             }
 
             bool isConflict = false;
+            bool runsBeforeUs = false;
             if (entry.Mode == GuardMode.StepAsideOnAnyForeignPatch)
             {
                 isConflict = true;
@@ -436,8 +503,41 @@ public static class CompatManager
                     isConflict = true;
                 }
             }
+            else if (entry.Mode == GuardMode.StepAsideOnTranspilerOrLowerPrefix || entry.Mode == GuardMode.StepAsideOnLowerPrefix)
+            {
+                if (isTranspiler && entry.Mode == GuardMode.StepAsideOnTranspilerOrLowerPrefix)
+                {
+                    isConflict = true;
+                }
+                else if (isPrefix && p.PatchMethod != null)
+                {
+                    bool requestsAfterUs = RequestsAfterOwner(p, ourOwnerId);
+                    if (p.PatchMethod.ReturnType == typeof(bool))
+                    {
+                        if (p.priority <= ourMinPrefixPriority || requestsAfterUs)
+                        {
+                            isConflict = true;
+                        }
+                        else
+                        {
+                            runsBeforeUs = true;
+                        }
+                    }
+                    else
+                    {
+                        if (p.priority < ourMinPrefixPriority || requestsAfterUs)
+                        {
+                            isConflict = true;
+                        }
+                        else if (p.priority > ourMinPrefixPriority)
+                        {
+                            runsBeforeUs = true;
+                        }
+                    }
+                }
+            }
 
-            string tag = $"{owner} ({kind})";
+            string tag = runsBeforeUs ? $"{owner} ({kind}, runs before)" : $"{owner} ({kind})";
             if (isConflict)
             {
                 if (!conflicts.Contains(tag))
@@ -454,6 +554,14 @@ public static class CompatManager
 
     public static void ReportRuntimeError(FeatureId id, Exception ex)
     {
+        // WPP uses WppMainOnlyException as normal control flow on worker threads to defer execution
+        // back to the main thread. Re-throw it intact so we never log a false error, trip circuit
+        // breakers, or fall through to double-execute vanilla on the worker thread.
+        if (ReflectionUtil.IsWppMainOnlyException(ex))
+        {
+            ExceptionDispatchInfo.Capture(ex).Throw();
+        }
+
         int idx = (int)id;
         FeatureMeta meta = FeatureRegistry.Get(id);
         FeatureRuntimeState state = States[idx];

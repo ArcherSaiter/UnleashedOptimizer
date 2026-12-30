@@ -6,12 +6,19 @@ namespace UnleashedOptimizer;
 
 public sealed class UnleashedOptimizerSettings : ModSettings
 {
+    public const int CurrentSettingsSchemaVersion = 5;
+
+    public int SettingsSchemaVersion = CurrentSettingsSchemaVersion;
+
+    [Unsaved]
+    public bool NeedsRecommendedUpgradePrompt;
+
     // Stats & Capacities
     public bool FastStatEvaluation = true;
     public bool TieredStatCache = true;
-    public int StatCacheShortTicks = 15;
-    public int StatCacheEventTicks = 60;
-    public bool CacheModdedStatParts = false;
+    public int StatCacheShortTicks = 30;
+    public int StatCacheEventTicks = 120;
+    public bool CacheModdedStatParts = true;
     public bool FastCapacityCalc = true;
 
     // Pawn Ticks
@@ -30,6 +37,14 @@ public sealed class UnleashedOptimizerSettings : ModSettings
     public bool FastLayDownAndSleep = true;
     public bool FastPawnPerTickHotspots = true;
     public bool FastPawnIntervalAndThink = true;
+    public bool FastPawnDeepTick = true;
+    public bool FusedPawnTick = true;
+    public bool SmartPawnCadence = true;
+    public int CalmPawnTickRate = 15;
+    public int SleepingPawnTickRate = 15;
+    public int WildAnimalTickRate = 45;
+    public int WorldPawnIntervalRate = 60;
+    public bool FastPawnIntervalHotspots = true;
 
     // Lookups & Caches
     public bool HediffSetIndex = true;
@@ -44,6 +59,8 @@ public sealed class UnleashedOptimizerSettings : ModSettings
     public bool FastIdeoLookup = true;
     public bool FastFactionRelationLookup = true;
     public bool FastDirectRelationIndex = true;
+    public bool FastGameLookupCaches = true;
+    public bool FastReservationIndex = true;
 
     // Colony AI, Bills & Map
     public bool BillProductCountCache = true;
@@ -52,16 +69,20 @@ public sealed class UnleashedOptimizerSettings : ModSettings
     public bool RegionHaulSourceAndStoreFusion = true;
     public bool FoodOptimalityMemo = true;
     public bool FastThoughtOpinionOffset = true;
+    public int OpinionCacheTicks = 90;
     public bool FastBeautyCellCalc = true;
     public bool FastHaulStorageIndex = true;
     public bool FastRoomSizeAndNeeds = true;
     public bool PeacefulHostilityReject = true;
     public bool RoomStatsAndTemp = true;
-    public int RoomStatCooldownTicks = 0;
+    public int RoomStatCooldownTicks = 60;
     public bool ApparelOptimizePreFilter = true;
     public bool FastPawnGeneration = true;
     public bool FastIdleWorkSearch = true;
-    public int IdleWorkSearchCooldownTicks = 150;
+    public int IdleWorkSearchCooldownTicks = 180;
+    public bool FastBillIngredientSearch = true;
+    public bool FastSituationalThoughts = true;
+    public bool FastAttackTargetSearch = true;
 
     // Managers & Lists
     public bool FastReachabilityCache = true;
@@ -74,20 +95,25 @@ public sealed class UnleashedOptimizerSettings : ModSettings
     public int FrozenRottableThrottleFactor = 4;
     public int ClimateBuildingThrottleFactor = 2;
     public bool FastPlantTickAndGrowth = true;
-    public int WildPlantTickMultiplier = 6;
+    public int WildPlantTickMultiplier = 10;
     public bool DisableLeafMotes = true;
     public bool FastWildPlantAndVisuals = true;
     public int WildPlantSpawnerThrottleFactor = 5;
     public bool FastWorldTick = true;
-    public int WorldObjectTickInterval = 60;
+    public int WorldObjectTickInterval = 180;
     public bool FastSingleTickManagers = true;
     public bool FastTraderStockGen = true;
+    public bool DormantStaticThingTick = true;
+    public bool FastWorldManagers = true;
+    public bool FastMapPrePostTick = true;
+    public bool FastPathFinder = true;
+    public bool FastGlowGrid = true;
 
     // Media, Graphics & Readouts
     public bool FastSoundEngine = true;
     public bool FastOverlayAndFleck = true;
     public bool FastMinorUIReadouts = true;
-    public int MinorReadoutRefreshTicks = 10;
+    public int MinorReadoutRefreshTicks = 30;
 
     // Compatibility & Diagnostics
     public bool EnableDebugLogging = false;
@@ -155,6 +181,20 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         FeatureId.FastPawnGeneration => FastPawnGeneration,
         FeatureId.FastPawnIntervalAndThink => FastPawnIntervalAndThink,
         FeatureId.FastIdleWorkSearch => FastIdleWorkSearch,
+        FeatureId.FastGameLookupCaches => FastGameLookupCaches,
+        FeatureId.DormantStaticThingTick => DormantStaticThingTick,
+        FeatureId.FastPawnDeepTick => FastPawnDeepTick,
+        FeatureId.FastWorldManagers => FastWorldManagers,
+        FeatureId.FusedPawnTick => FusedPawnTick,
+        FeatureId.SmartPawnCadence => SmartPawnCadence,
+        FeatureId.FastMapPrePostTick => FastMapPrePostTick,
+        FeatureId.FastPawnIntervalHotspots => FastPawnIntervalHotspots,
+        FeatureId.FastPathFinder => FastPathFinder,
+        FeatureId.FastReservationIndex => FastReservationIndex,
+        FeatureId.FastGlowGrid => FastGlowGrid,
+        FeatureId.FastBillIngredientSearch => FastBillIngredientSearch,
+        FeatureId.FastSituationalThoughts => FastSituationalThoughts,
+        FeatureId.FastAttackTargetSearch => FastAttackTargetSearch,
         _ => false
     };
 
@@ -219,6 +259,20 @@ public sealed class UnleashedOptimizerSettings : ModSettings
             case FeatureId.FastPawnGeneration: FastPawnGeneration = value; break;
             case FeatureId.FastPawnIntervalAndThink: FastPawnIntervalAndThink = value; break;
             case FeatureId.FastIdleWorkSearch: FastIdleWorkSearch = value; break;
+            case FeatureId.FastGameLookupCaches: FastGameLookupCaches = value; break;
+            case FeatureId.DormantStaticThingTick: DormantStaticThingTick = value; break;
+            case FeatureId.FastPawnDeepTick: FastPawnDeepTick = value; break;
+            case FeatureId.FastWorldManagers: FastWorldManagers = value; break;
+            case FeatureId.FusedPawnTick: FusedPawnTick = value; break;
+            case FeatureId.SmartPawnCadence: SmartPawnCadence = value; break;
+            case FeatureId.FastMapPrePostTick: FastMapPrePostTick = value; break;
+            case FeatureId.FastPawnIntervalHotspots: FastPawnIntervalHotspots = value; break;
+            case FeatureId.FastPathFinder: FastPathFinder = value; break;
+            case FeatureId.FastReservationIndex: FastReservationIndex = value; break;
+            case FeatureId.FastGlowGrid: FastGlowGrid = value; break;
+            case FeatureId.FastBillIngredientSearch: FastBillIngredientSearch = value; break;
+            case FeatureId.FastSituationalThoughts: FastSituationalThoughts = value; break;
+            case FeatureId.FastAttackTargetSearch: FastAttackTargetSearch = value; break;
         }
     }
 
@@ -229,20 +283,25 @@ public sealed class UnleashedOptimizerSettings : ModSettings
             FeatureMeta meta = FeatureRegistry.All[i];
             SetFeatureEnabled(meta.Id, meta.DefaultEnabled);
         }
-        StatCacheShortTicks = 15;
-        StatCacheEventTicks = 60;
-        CacheModdedStatParts = false;
+        StatCacheShortTicks = 30;
+        StatCacheEventTicks = 120;
+        CacheModdedStatParts = true;
         BillCountCacheTicks = 60;
         CacheCustomBillCounters = false;
-        RoomStatCooldownTicks = 0;
-        MinorReadoutRefreshTicks = 10;
+        RoomStatCooldownTicks = 60;
+        OpinionCacheTicks = 90;
+        CalmPawnTickRate = 15;
+        SleepingPawnTickRate = 15;
+        WildAnimalTickRate = 45;
+        WorldPawnIntervalRate = 60;
+        MinorReadoutRefreshTicks = 30;
         FrozenRottableThrottleFactor = 4;
         ClimateBuildingThrottleFactor = 2;
-        WildPlantTickMultiplier = 6;
+        WildPlantTickMultiplier = 10;
         DisableLeafMotes = true;
         WildPlantSpawnerThrottleFactor = 5;
-        WorldObjectTickInterval = 60;
-        IdleWorkSearchCooldownTicks = 150;
+        WorldObjectTickInterval = 180;
+        IdleWorkSearchCooldownTicks = 180;
         CompatManager.SyncSettings(this);
     }
 
@@ -254,12 +313,18 @@ public sealed class UnleashedOptimizerSettings : ModSettings
             SetFeatureEnabled(meta.Id, true);
         }
         SetFeatureEnabled(FeatureId.FastIdleWorkSearch, false);
+        SetFeatureEnabled(FeatureId.SmartPawnCadence, false);
         StatCacheShortTicks = 1;
         StatCacheEventTicks = 1;
         CacheModdedStatParts = false;
         BillCountCacheTicks = 1;
         CacheCustomBillCounters = false;
         RoomStatCooldownTicks = 0;
+        OpinionCacheTicks = 1;
+        CalmPawnTickRate = 1;
+        SleepingPawnTickRate = 1;
+        WildAnimalTickRate = 15;
+        WorldPawnIntervalRate = 15;
         MinorReadoutRefreshTicks = 1;
         FrozenRottableThrottleFactor = 1;
         ClimateBuildingThrottleFactor = 1;
@@ -282,11 +347,17 @@ public sealed class UnleashedOptimizerSettings : ModSettings
 
     public override void ExposeData()
     {
+        Scribe_Values.Look(ref SettingsSchemaVersion, "settingsSchemaVersion", 0);
+        if (Scribe.mode == LoadSaveMode.LoadingVars && SettingsSchemaVersion < CurrentSettingsSchemaVersion)
+        {
+            NeedsRecommendedUpgradePrompt = true;
+        }
+
         Scribe_Values.Look(ref FastStatEvaluation, "fastStatEvaluation", true);
         Scribe_Values.Look(ref TieredStatCache, "tieredStatCache", true);
-        Scribe_Values.Look(ref StatCacheShortTicks, "statCacheShortTicks", 15);
-        Scribe_Values.Look(ref StatCacheEventTicks, "statCacheEventTicks", 60);
-        Scribe_Values.Look(ref CacheModdedStatParts, "cacheModdedStatParts", false);
+        Scribe_Values.Look(ref StatCacheShortTicks, "statCacheShortTicks", 30);
+        Scribe_Values.Look(ref StatCacheEventTicks, "statCacheEventTicks", 120);
+        Scribe_Values.Look(ref CacheModdedStatParts, "cacheModdedStatParts", true);
         Scribe_Values.Look(ref FastCapacityCalc, "fastCapacityCalc", true);
 
         Scribe_Values.Look(ref ActiveHediffTick, "activeHediffTick", true);
@@ -304,6 +375,14 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         Scribe_Values.Look(ref FastLayDownAndSleep, "fastLayDownAndSleep", true);
         Scribe_Values.Look(ref FastPawnPerTickHotspots, "fastPawnPerTickHotspots", true);
         Scribe_Values.Look(ref FastPawnIntervalAndThink, "fastPawnIntervalAndThink", true);
+        Scribe_Values.Look(ref FastPawnDeepTick, "fastPawnDeepTick", true);
+        Scribe_Values.Look(ref FusedPawnTick, "fusedPawnTick", true);
+        Scribe_Values.Look(ref SmartPawnCadence, "smartPawnCadence", true);
+        Scribe_Values.Look(ref CalmPawnTickRate, "calmPawnTickRate", 15);
+        Scribe_Values.Look(ref SleepingPawnTickRate, "sleepingPawnTickRate", 15);
+        Scribe_Values.Look(ref WildAnimalTickRate, "wildAnimalTickRate", 45);
+        Scribe_Values.Look(ref WorldPawnIntervalRate, "worldPawnIntervalRate", 60);
+        Scribe_Values.Look(ref FastPawnIntervalHotspots, "fastPawnIntervalHotspots", true);
 
         Scribe_Values.Look(ref HediffSetIndex, "hediffSetIndex", true);
         Scribe_Values.Look(ref HediffSetBodyPartIndex, "hediffSetBodyPartIndex", true);
@@ -317,6 +396,8 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         Scribe_Values.Look(ref FastIdeoLookup, "fastIdeoLookup", true);
         Scribe_Values.Look(ref FastFactionRelationLookup, "fastFactionRelationLookup", true);
         Scribe_Values.Look(ref FastDirectRelationIndex, "fastDirectRelationIndex", true);
+        Scribe_Values.Look(ref FastGameLookupCaches, "fastGameLookupCaches", true);
+        Scribe_Values.Look(ref FastReservationIndex, "fastReservationIndex", true);
 
         Scribe_Values.Look(ref BillProductCountCache, "billProductCountCache", true);
         Scribe_Values.Look(ref BillCountCacheTicks, "billCountCacheTicks", 60);
@@ -324,16 +405,20 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         Scribe_Values.Look(ref RegionHaulSourceAndStoreFusion, "regionHaulSourceAndStoreFusion", true);
         Scribe_Values.Look(ref FoodOptimalityMemo, "foodOptimalityMemo", true);
         Scribe_Values.Look(ref FastThoughtOpinionOffset, "fastThoughtOpinionOffset", true);
+        Scribe_Values.Look(ref OpinionCacheTicks, "opinionCacheTicks", 90);
         Scribe_Values.Look(ref FastBeautyCellCalc, "fastBeautyCellCalc", true);
         Scribe_Values.Look(ref FastHaulStorageIndex, "fastHaulStorageIndex", true);
         Scribe_Values.Look(ref FastRoomSizeAndNeeds, "fastRoomSizeAndNeeds", true);
         Scribe_Values.Look(ref PeacefulHostilityReject, "peacefulHostilityReject", true);
         Scribe_Values.Look(ref RoomStatsAndTemp, "roomStatsAndTemp", true);
-        Scribe_Values.Look(ref RoomStatCooldownTicks, "roomStatCooldownTicks", 0);
+        Scribe_Values.Look(ref RoomStatCooldownTicks, "roomStatCooldownTicks", 60);
         Scribe_Values.Look(ref ApparelOptimizePreFilter, "apparelOptimizePreFilter", true);
         Scribe_Values.Look(ref FastPawnGeneration, "fastPawnGeneration", true);
         Scribe_Values.Look(ref FastIdleWorkSearch, "fastIdleWorkSearch", true);
-        Scribe_Values.Look(ref IdleWorkSearchCooldownTicks, "idleWorkSearchCooldownTicks", 150);
+        Scribe_Values.Look(ref IdleWorkSearchCooldownTicks, "idleWorkSearchCooldownTicks", 180);
+        Scribe_Values.Look(ref FastBillIngredientSearch, "fastBillIngredientSearch", true);
+        Scribe_Values.Look(ref FastSituationalThoughts, "fastSituationalThoughts", true);
+        Scribe_Values.Look(ref FastAttackTargetSearch, "fastAttackTargetSearch", true);
 
         Scribe_Values.Look(ref FastReachabilityCache, "fastReachabilityCache", true);
         Scribe_Values.Look(ref QuestAndTaleTick, "questAndTaleTick", true);
@@ -345,19 +430,24 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         Scribe_Values.Look(ref FrozenRottableThrottleFactor, "frozenRottableThrottleFactor", 4);
         Scribe_Values.Look(ref ClimateBuildingThrottleFactor, "climateBuildingThrottleFactor", 2);
         Scribe_Values.Look(ref FastPlantTickAndGrowth, "fastPlantTickAndGrowth", true);
-        Scribe_Values.Look(ref WildPlantTickMultiplier, "wildPlantTickMultiplier", 6);
+        Scribe_Values.Look(ref WildPlantTickMultiplier, "wildPlantTickMultiplier", 10);
         Scribe_Values.Look(ref DisableLeafMotes, "disableLeafMotes", true);
         Scribe_Values.Look(ref FastWildPlantAndVisuals, "fastWildPlantAndVisuals", true);
         Scribe_Values.Look(ref WildPlantSpawnerThrottleFactor, "wildPlantSpawnerThrottleFactor", 5);
         Scribe_Values.Look(ref FastWorldTick, "fastWorldTick", true);
-        Scribe_Values.Look(ref WorldObjectTickInterval, "worldObjectTickInterval", 60);
+        Scribe_Values.Look(ref WorldObjectTickInterval, "worldObjectTickInterval", 180);
         Scribe_Values.Look(ref FastSingleTickManagers, "fastSingleTickManagers", true);
         Scribe_Values.Look(ref FastTraderStockGen, "fastTraderStockGen", true);
+        Scribe_Values.Look(ref DormantStaticThingTick, "dormantStaticThingTick", true);
+        Scribe_Values.Look(ref FastWorldManagers, "fastWorldManagers", true);
+        Scribe_Values.Look(ref FastMapPrePostTick, "fastMapPrePostTick", true);
+        Scribe_Values.Look(ref FastPathFinder, "fastPathFinder", true);
+        Scribe_Values.Look(ref FastGlowGrid, "fastGlowGrid", true);
 
         Scribe_Values.Look(ref FastSoundEngine, "fastSoundEngine", true);
         Scribe_Values.Look(ref FastOverlayAndFleck, "fastOverlayAndFleck", true);
         Scribe_Values.Look(ref FastMinorUIReadouts, "fastMinorUIReadouts", true);
-        Scribe_Values.Look(ref MinorReadoutRefreshTicks, "minorReadoutRefreshTicks", 10);
+        Scribe_Values.Look(ref MinorReadoutRefreshTicks, "minorReadoutRefreshTicks", 30);
 
         Scribe_Values.Look(ref EnableDebugLogging, "debugCompatLogging", false);
         Scribe_Values.Look(ref DebugPeriodicTelemetry, "debugPeriodicTelemetry", true);
@@ -369,6 +459,11 @@ public sealed class UnleashedOptimizerSettings : ModSettings
         StatCacheEventTicks = Math.Clamp(StatCacheEventTicks, 1, 240);
         BillCountCacheTicks = Math.Clamp(BillCountCacheTicks, 1, 300);
         RoomStatCooldownTicks = Math.Clamp(RoomStatCooldownTicks, 0, 120);
+        OpinionCacheTicks = Math.Clamp(OpinionCacheTicks, 1, 180);
+        CalmPawnTickRate = Math.Clamp(CalmPawnTickRate, 1, 30);
+        SleepingPawnTickRate = Math.Clamp(SleepingPawnTickRate, 1, 60);
+        WildAnimalTickRate = Math.Clamp(WildAnimalTickRate, 15, 90);
+        WorldPawnIntervalRate = Math.Clamp(WorldPawnIntervalRate, 15, 120);
         MinorReadoutRefreshTicks = Math.Clamp(MinorReadoutRefreshTicks, 1, 30);
         FrozenRottableThrottleFactor = Math.Clamp(FrozenRottableThrottleFactor, 1, 8);
         ClimateBuildingThrottleFactor = Math.Clamp(ClimateBuildingThrottleFactor, 1, 6);

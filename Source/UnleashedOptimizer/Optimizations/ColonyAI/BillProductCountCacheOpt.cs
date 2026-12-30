@@ -94,7 +94,8 @@ internal static class BillProductCountCacheOpt
         harmony.Patch(
             countProducts,
             prefix: new HarmonyMethod(typeof(BillProductCountCacheOpt), nameof(CountProductsPrefix)),
-            postfix: new HarmonyMethod(typeof(BillProductCountCacheOpt), nameof(CountProductsPostfix)));
+            postfix: new HarmonyMethod(typeof(BillProductCountCacheOpt), nameof(CountProductsPostfix)),
+            finalizer: new HarmonyMethod(typeof(BillProductCountCacheOpt), nameof(CountProductsFinalizer)));
 
         harmony.Patch(
             shouldSkip,
@@ -254,7 +255,7 @@ internal static class BillProductCountCacheOpt
         }
     }
 
-    private static void CountProductsPostfix(Bill_Production bill, int __result, bool __state)
+    private static void CountProductsPostfix(Bill_Production bill, int __result, ref bool __state)
     {
         if (!__state)
         {
@@ -262,6 +263,7 @@ internal static class BillProductCountCacheOpt
         }
 
         tlCounting = false;
+        __state = false;
         try
         {
             if (bill?.Map == null || bill.recipe?.products == null || bill.recipe.products.Count != 1)
@@ -283,6 +285,16 @@ internal static class BillProductCountCacheOpt
         {
             CompatManager.ReportRuntimeError(FeatureId.BillProductCountCache, ex);
         }
+    }
+
+    private static Exception? CountProductsFinalizer(Exception? __exception, ref bool __state)
+    {
+        if (__state)
+        {
+            tlCounting = false;
+            __state = false;
+        }
+        return __exception;
     }
 
     private static bool CanMemoizeShouldSkip(WorkGiver_DoBill wg, Pawn pawn, bool forced)

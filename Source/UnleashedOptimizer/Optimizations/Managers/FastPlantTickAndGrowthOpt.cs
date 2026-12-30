@@ -23,7 +23,7 @@ namespace UnleashedOptimizer.Optimizations.Managers;
 /// </summary>
 internal static class FastPlantTickAndGrowthOpt
 {
-    private const string WowgagPrefix = "wowgag.guiperformancepatch";
+    private const string WowgagPrefix = ReflectionUtil.WppOwnerPrefix;
 
     private sealed class PlantDefMeta
     {
@@ -286,7 +286,7 @@ internal static class FastPlantTickAndGrowthOpt
         if (!disableLeaves
             && ReferenceEquals(map, Find.CurrentMap)
             && !WorldRendererUtility.WorldSelected
-            && map.moteCounter.MoteCount < 25)
+            && map.moteCounter.MoteCount < 250)
         {
             env.AllowLeafMotes = true;
             env.LeafViewRect = Find.CameraDriver.CurrentViewRect.ExpandedBy(2);
@@ -315,11 +315,11 @@ internal static class FastPlantTickAndGrowthOpt
         bool hasActiveComp = meta.HasActiveTickLongComp || (comps != null && comps.Count != meta.ExpectedCompCount);
 
         int mult = (!__instance.sown && !hasActiveComp && !DebugSettings.fastEcology)
-            ? (UnleashedOptimizerMod.Settings?.WildPlantTickMultiplier ?? 6)
+            ? (UnleashedOptimizerMod.Settings?.WildPlantTickMultiplier ?? 10)
             : 1;
 
         int ticksGame = Find.TickManager.TicksGame;
-        if (mult > 1 && (uint)(ticksGame / 2000 + __instance.thingIDNumber) % (uint)mult != 0)
+        if (mult > 1 && (uint)(ticksGame / 2000 + ticksGame / 60000 + __instance.thingIDNumber) % (uint)mult != 0)
         {
             CompatManager.RecordSkip(FeatureId.FastPlantTickAndGrowth);
             return false;
@@ -329,6 +329,38 @@ internal static class FastPlantTickAndGrowthOpt
         float creditTicksF = creditTicks;
         MapPlantTickEnv env = GetMapEnv(map, ticksGame);
         IntVec3 pos = __instance.Position;
+
+        int leaflessTick = madeLeaflessTickRef!(__instance);
+        // Fast-path for healthy mature unroofed wild plants (avoids Room/glow/leafless/dying work completely)
+        if (!__instance.sown
+            && !hasActiveComp
+            && !foreignCheckLeafless
+            && !foreignDying
+            && !meta.LimitedLifespan
+            && !meta.DiesToLight
+            && !meta.DieIfNoSunlight
+            && !meta.RequiresPollution
+            && !meta.HasWildTerrainTags
+            && growthIntRef!(__instance) >= 1f
+            && (leaflessTick < 0 || ticksGame - leaflessTick > 60000)
+            && !env.HasAnyBlight
+            && !env.HasNoxiousHaze
+            && !env.HasDrought
+            && !env.InVacuumBiome
+            && !env.AllowLeafMotes
+            && env.OutdoorTemp > meta.MaxPossibleLeaflessTemp + 5f
+            && !map.roofGrid.Roofed(pos)
+            && (!meta.RequiresNoPollution || !map.pollutionGrid.IsPolluted(pos)))
+        {
+            ageIntRef!(__instance) += creditTicks;
+            unlitTicksRef!(__instance) = 0;
+            if (cachedLabelMouseoverRef!(__instance) != null)
+            {
+                cachedLabelMouseoverRef!(__instance) = null;
+            }
+            CompatManager.RecordSkip(FeatureId.FastPlantTickAndGrowth);
+            return false;
+        }
 
         // 1. CheckMakeLeafless fast path
         if (foreignCheckLeafless)

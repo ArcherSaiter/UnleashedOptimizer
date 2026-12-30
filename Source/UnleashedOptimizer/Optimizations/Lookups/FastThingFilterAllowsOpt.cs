@@ -16,9 +16,13 @@ internal static class FastThingFilterAllowsOpt
 {
     private sealed class FilterPlan
     {
+        public HashSet<ThingDef>? AllowedSet;
+        public int AllowedVer = -1;
+        public int AllowedCount = -1;
+        public ulong[] AllowedBits = Array.Empty<ulong>();
         public List<SpecialThingFilterDef>? DisallowedList;
-        public int DisallowedVer;
-        public int DisallowedCount;
+        public int DisallowedVer = -1;
+        public int DisallowedCount = -1;
         public bool OnlySpecial;
         public int Epoch;
         public SpecialThingFilterDef[] AllDisallowed = Array.Empty<SpecialThingFilterDef>();
@@ -39,6 +43,9 @@ internal static class FastThingFilterAllowsOpt
     [ThreadStatic]
     private static FilterPlan? tlLastPlan;
 
+    [ThreadStatic]
+    private static int tlLastEpoch;
+
     private static ushort[]?[]? catAncestorsByDef;
     private static sbyte[]? qualityFlagByDef;
     private static int classEpoch = 1;
@@ -50,6 +57,7 @@ internal static class FastThingFilterAllowsOpt
     private static AccessTools.FieldRef<ThingFilter, FloatRange>? allowedMbRef;
     private static AccessTools.FieldRef<ThingFilter, QualityRange>? allowedQualRef;
     private static AccessTools.FieldRef<List<SpecialThingFilterDef>, int>? sfListVerRef;
+    private static AccessTools.FieldRef<HashSet<ThingDef>, int>? defSetVerRef;
 
     private static volatile bool foreignCategoryMethod;
     private static volatile bool foreignFollowQualityMethod;
@@ -72,6 +80,7 @@ internal static class FastThingFilterAllowsOpt
             ?? throw new InvalidOperationException("ThingFilter.allowedQualities not found.");
         sfListVerRef = ReflectionUtil.TryListVersionRef<SpecialThingFilterDef>()
             ?? throw new InvalidOperationException("List<SpecialThingFilterDef>._version not found.");
+        defSetVerRef = ReflectionUtil.TryHashSetVersionRef<ThingDef>();
 
         string baseId = FeatureRegistry.Get(FeatureId.FastThingFilterAllows).SubId;
 
@@ -381,7 +390,7 @@ internal static class FastThingFilterAllowsOpt
             for (int i = 0; i < all.Length; i++)
             {
                 SpecialThingFilterDef sf = all[i];
-                if ((onlySp || IsWithinCategoryCached(def, sf.parentCategory)) && sf.Worker.CanEverMatch(def))
+                if (onlySp || IsWithinCategoryCached(def, sf.parentCategory))
                 {
                     (list ??= new List<SpecialThingFilterDef>(4)).Add(sf);
                 }
@@ -391,6 +400,129 @@ internal static class FastThingFilterAllowsOpt
             Volatile.Write(ref arr[defIdx], computed);
             return computed;
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static FilterPlan GetFilterPlan(
+        ThingFilter filter,
+        HashSet<ThingDef> allowedSet,
+        List<SpecialThingFilterDef> disallowed,
+        bool onlySpecial)
+    {
+        int ep = Volatile.Read(ref classEpoch);
+        int av = defSetVerRef != null ? defSetVerRef(allowedSet) : allowedSet.Count;
+        int ac = allowedSet.Count;
+        int dv = sfListVerRef!(disallowed);
+        int dc = disallowed.Count;
+
+        FilterPlan? plan;
+        if (tlLastEpoch != ep)
+        {
+            tlLastFilter = null;
+            tlLastPlan = null;
+            tlLastEpoch = ep;
+            plan = null;
+        }
+        else
+        {
+            plan = ReferenceEquals(tlLastFilter, filter) ? tlLastPlan : null;
+        }
+
+        if (plan == null
+            || !ReferenceEquals(plan.AllowedSet, allowedSet)
+            || plan.AllowedVer != av
+            || plan.AllowedCount != ac
+            || !ReferenceEquals(plan.DisallowedList, disallowed)
+            || plan.DisallowedVer != dv
+            || plan.DisallowedCount != dc
+            || plan.OnlySpecial != onlySpecial
+            || plan.Epoch != ep)
+        {
+            plan = RebuildOrSyncPlan(filter, allowedSet, av, ac, disallowed, dv, dc, onlySpecial, ep);
+            tlLastFilter = filter;
+            tlLastPlan = plan;
+            tlLastEpoch = ep;
+        }
+        return plan;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static FilterPlan RebuildOrSyncPlan(
+        ThingFilter filter,
+        HashSet<ThingDef> allowedSet,
+        int av,
+        int ac,
+        List<SpecialThingFilterDef> disallowed,
+        int dv,
+        int dc,
+        bool onlySpecial,
+        int ep)
+    {
+        Holder holder = FilterCaches.GetOrCreateValue(filter);
+        FilterPlan? existing = Volatile.Read(ref holder.Current);
+        if (existing != null
+            && ReferenceEquals(existing.AllowedSet, allowedSet)
+            && existing.AllowedVer == av
+            && existing.AllowedCount == ac
+            && ReferenceEquals(existing.DisallowedList, disallowed)
+            && existing.DisallowedVer == dv
+            && existing.DisallowedCount == dc
+            && existing.OnlySpecial == onlySpecial
+            && existing.Epoch == ep)
+        {
+            return existing;
+        }
+
+        ulong[] bits = existing != null && ReferenceEquals(existing.AllowedSet, allowedSet) && existing.AllowedVer == av && existing.AllowedCount == ac
+            ? existing.AllowedBits
+            : BuildAllowedBits(allowedSet);
+
+        SpecialThingFilterDef[] allDis = disallowed.Count > 0 ? disallowed.ToArray() : Array.Empty<SpecialThingFilterDef>();
+        var next = new FilterPlan
+        {
+            AllowedSet = allowedSet,
+            AllowedVer = av,
+            AllowedCount = ac,
+            AllowedBits = bits,
+            DisallowedList = disallowed,
+            DisallowedVer = dv,
+            DisallowedCount = dc,
+            OnlySpecial = onlySpecial,
+            Epoch = ep,
+            AllDisallowed = allDis
+        };
+        Volatile.Write(ref holder.Current, next);
+        return next;
+    }
+
+    private static ulong[] BuildAllowedBits(HashSet<ThingDef> allowedSet)
+    {
+        if (defSetVerRef == null || allowedSet.Count == 0)
+        {
+            return Array.Empty<ulong>();
+        }
+        int maxIdx = DefDatabase<ThingDef>.DefCount + 64;
+        foreach (ThingDef d in allowedSet)
+        {
+            if (d != null && d.index >= maxIdx)
+            {
+                maxIdx = d.index + 64;
+            }
+        }
+        var bits = new ulong[(maxIdx >> 6) + 1];
+        foreach (ThingDef d in allowedSet)
+        {
+            if (d != null)
+            {
+                ushort idx = d.index;
+                int word = idx >> 6;
+                if (word < bits.Length)
+                {
+                    bits[word] |= 1UL << (idx & 63);
+                }
+            }
+        }
+        return bits;
     }
 
     private static bool AllowsPrefix(ThingFilter __instance, Thing t, ref bool __result)
@@ -409,18 +541,41 @@ internal static class FastThingFilterAllowsOpt
 
             if (t is MinifiedThing mt)
             {
+                if (mt.InnerThing == null)
+                {
+                    return true;
+                }
                 t = mt.InnerThing;
             }
             ThingDef def = t.def;
             bool onlySpecial = onlySpecialRef!(__instance);
-            if (!onlySpecial && !allowedDefsRef!(__instance).Contains(def))
+            HashSet<ThingDef> allowedSet = allowedDefsRef!(__instance);
+            if (!onlySpecial && allowedSet.Count == 0)
             {
                 CompatManager.RecordSkip(FeatureId.FastThingFilterAllows);
                 __result = false;
                 return false;
             }
+            List<SpecialThingFilterDef> disallowed = disallowedSpecialRef!(__instance);
 
-            if (def.useHitPoints)
+            FilterPlan plan = GetFilterPlan(__instance, allowedSet, disallowed, onlySpecial);
+
+            if (!onlySpecial)
+            {
+                ulong[] bits = plan.AllowedBits;
+                int word = def.index >> 6;
+                bool allowed = (uint)word < (uint)bits.Length
+                    ? ((bits[word] >> (def.index & 63)) & 1UL) != 0
+                    : allowedSet.Contains(def);
+                if (!allowed)
+                {
+                    CompatManager.RecordSkip(FeatureId.FastThingFilterAllows);
+                    __result = false;
+                    return false;
+                }
+            }
+
+            if (def.useHitPoints && __instance.allowedHitPointsConfigurable)
             {
                 FloatRange hpRange = allowedHpRef!(__instance);
                 if (hpRange.min > 0f || hpRange.max < 1f)
@@ -450,47 +605,11 @@ internal static class FastThingFilterAllowsOpt
                 return false;
             }
 
-            List<SpecialThingFilterDef> disallowed = disallowedSpecialRef!(__instance);
-            int sfCount = disallowed.Count;
-            if (sfCount == 0)
+            if (disallowed.Count == 0)
             {
                 CompatManager.RecordSkip(FeatureId.FastThingFilterAllows);
                 __result = true;
                 return false;
-            }
-
-            int ver = sfListVerRef!(disallowed);
-            int ep = Volatile.Read(ref classEpoch);
-            FilterPlan? plan = ReferenceEquals(tlLastFilter, __instance) ? tlLastPlan : null;
-            if (plan == null
-                || !ReferenceEquals(plan.DisallowedList, disallowed)
-                || plan.DisallowedVer != ver
-                || plan.DisallowedCount != sfCount
-                || plan.OnlySpecial != onlySpecial
-                || plan.Epoch != ep)
-            {
-                Holder holder = FilterCaches.GetOrCreateValue(__instance);
-                plan = Volatile.Read(ref holder.Current);
-                if (plan == null
-                    || !ReferenceEquals(plan.DisallowedList, disallowed)
-                    || plan.DisallowedVer != ver
-                    || plan.DisallowedCount != sfCount
-                    || plan.OnlySpecial != onlySpecial
-                    || plan.Epoch != ep)
-                {
-                    plan = new FilterPlan
-                    {
-                        DisallowedList = disallowed,
-                        DisallowedVer = ver,
-                        DisallowedCount = sfCount,
-                        OnlySpecial = onlySpecial,
-                        Epoch = ep,
-                        AllDisallowed = disallowed.ToArray()
-                    };
-                    Volatile.Write(ref holder.Current, plan);
-                }
-                tlLastFilter = __instance;
-                tlLastPlan = plan;
             }
 
             SpecialThingFilterDef[] applicable = GetApplicableFilters(plan, def);
