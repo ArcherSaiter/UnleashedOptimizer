@@ -141,7 +141,11 @@ internal static class DormantStaticThingTickOpt
             ?? throw new InvalidOperationException("TickList.RemoveWhere not found.");
 
         MethodInfo? mDoTick = AccessTools.DeclaredMethod(typeof(Thing), nameof(Thing.DoTick));
-        CompatManager.RegisterGuard(FeatureId.DormantStaticThingTick, mDoTick, GuardMode.StepAsideOnAnyForeignPatch);
+        CompatManager.RegisterGuard(
+            FeatureId.DormantStaticThingTick,
+            mDoTick,
+            GuardMode.StepAsideOnAnyForeignPatch,
+            allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix);
 
         harmony.Patch(mTickListTick,
             prefix: new HarmonyMethod(typeof(DormantStaticThingTickOpt), nameof(TickListTickPrefix)) { priority = Priority.First });
@@ -269,6 +273,10 @@ internal static class DormantStaticThingTickOpt
 
         if (DormantByThing.Count == 0)
         {
+            if (CompatManager.IsActive(FeatureId.DormantStaticThingTick) && Current.Game?.tickManager != null)
+            {
+                needsRescanOnEnable = true;
+            }
             return;
         }
 
@@ -311,7 +319,7 @@ internal static class DormantStaticThingTickOpt
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static TickList? GetNormalTickList()
     {
-        TickManager? tm = Find.TickManager;
+        TickManager? tm = Current.Game?.tickManager;
         return tm != null ? tickListNormalRef!(tm) : null;
     }
 

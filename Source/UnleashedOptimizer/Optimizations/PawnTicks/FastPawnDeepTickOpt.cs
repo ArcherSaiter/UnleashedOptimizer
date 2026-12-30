@@ -347,7 +347,11 @@ internal static class FastPawnDeepTickOpt
                 agePostResolveFn!(__instance);
             }
 
-            Pawn pawn = agePawnRef!(__instance);
+            Pawn? pawn = agePawnRef!(__instance);
+            if (pawn == null || pawn.RaceProps == null)
+            {
+                return true;
+            }
             AgeCache cache = AgeCaches.GetOrCreateValue(__instance);
             ref long bioTicks = ref ageBioTicksRef!(__instance);
 
@@ -446,13 +450,13 @@ internal static class FastPawnDeepTickOpt
             }
             cache.LastBioTicks = bioTicks;
 
-            if (ageLockedStageRef!(__instance) >= 0 || (pawn.IsMutant && pawn.mutant.Def.disableAging))
+            if (ageLockedStageRef!(__instance) >= 0 || (pawn.IsMutant && pawn.mutant?.Def?.disableAging == true))
             {
                 CompatManager.RecordSkip(FeatureId.FastPawnDeepTick);
                 return false;
             }
 
-            if (Find.TickManager.TicksGame >= ageNextGrowthTickRef!(__instance))
+            if (Find.TickManager != null && Find.TickManager.TicksGame >= ageNextGrowthTickRef!(__instance))
             {
                 ageCalcGrowthFn!(__instance, 240);
             }
@@ -483,31 +487,39 @@ internal static class FastPawnDeepTickOpt
 
             if (ageReversalInitRef!(__instance)
                 && pawn.MapHeld is { } heldMap
-                && pawn.IsHashIntervalTick(2500, delta)
-                && ExpectationsUtility.CurrentExpectationFor(heldMap).order < ThoughtDefOf.AgeReversalDemanded.minExpectation.order)
+                && pawn.IsHashIntervalTick(2500, delta))
             {
-                ageReversalAtRef!(__instance) += 2500L;
+                ThoughtDef? ageRevThought = ThoughtDefOf.AgeReversalDemanded;
+                ExpectationDef? curExp = ExpectationsUtility.CurrentExpectationFor(heldMap);
+                if (ageRevThought?.minExpectation != null && curExp != null && curExp.order < ageRevThought.minExpectation.order)
+                {
+                    ageReversalAtRef!(__instance) += 2500L;
+                }
             }
 
             if (pawn.IsFreeColonist)
             {
                 int lsIdx = ageCachedStageRef!(__instance);
-                List<LifeStageAge> stages = pawn.RaceProps.lifeStageAges;
-                bool skipLesson = lsIdx >= 0
-                    && lsIdx < stages.Count
-                    && stages[lsIdx].def.developmentalStage != DevelopmentalStage.Baby
-                    && stages[lsIdx].def.developmentalStage != DevelopmentalStage.Child;
+                List<LifeStageAge>? stages = pawn.RaceProps.lifeStageAges;
+                LifeStageDef? cachedStageDef = (stages != null && lsIdx >= 0 && lsIdx < stages.Count) ? stages[lsIdx]?.def : null;
+                bool skipLesson = cachedStageDef != null
+                    && cachedStageDef.developmentalStage != DevelopmentalStage.Baby
+                    && cachedStageDef.developmentalStage != DevelopmentalStage.Child;
 
                 if (!skipLesson && pawn.IsHashIntervalTick(1000, delta))
                 {
-                    DevelopmentalStage devStage = __instance.CurLifeStage.developmentalStage;
-                    if (devStage == DevelopmentalStage.Baby)
+                    LifeStageDef? curStage = __instance.CurLifeStage;
+                    if (curStage != null)
                     {
-                        LessonAutoActivator.TeachOpportunity(ConceptDefOf.Babies, OpportunityType.Important);
-                    }
-                    else if (devStage == DevelopmentalStage.Child)
-                    {
-                        LessonAutoActivator.TeachOpportunity(ConceptDefOf.Children, OpportunityType.Important);
+                        DevelopmentalStage devStage = curStage.developmentalStage;
+                        if (devStage == DevelopmentalStage.Baby)
+                        {
+                            LessonAutoActivator.TeachOpportunity(ConceptDefOf.Babies, OpportunityType.Important);
+                        }
+                        else if (devStage == DevelopmentalStage.Child)
+                        {
+                            LessonAutoActivator.TeachOpportunity(ConceptDefOf.Children, OpportunityType.Important);
+                        }
                     }
                 }
             }
@@ -533,7 +545,11 @@ internal static class FastPawnDeepTickOpt
 
         try
         {
-            Pawn pawn = __instance.pawn;
+            Pawn? pawn = __instance.pawn;
+            if (pawn == null)
+            {
+                return true;
+            }
             if (__instance.wantsToTradeWithColony)
             {
                 TradeUtility.CheckInteractWithTradersTeachOpportunity(pawn);
@@ -543,51 +559,61 @@ internal static class FastPawnDeepTickOpt
                 __instance.meleeThreat = null;
             }
 
-            if (foreignMshTick || mshCurStateRef!(__instance.mentalStateHandler) != null)
+            MentalStateHandler? msh = __instance.mentalStateHandler;
+            if (msh != null && (foreignMshTick || mshCurStateRef!(msh) != null))
             {
-                __instance.mentalStateHandler.MentalStateHandlerTickInterval(delta);
+                msh.MentalStateHandlerTickInterval(delta);
             }
 
-            if (foreignMbTick)
+            MentalBreaker? mb = __instance.mentalBreaker;
+            if (mb != null)
             {
-                __instance.mentalBreaker.MentalBreakerTickInterval(delta);
-            }
-            else if (pawn.IsHashIntervalTick(150, delta))
-            {
-                __instance.mentalBreaker.MentalBreakerTickInterval(delta);
-            }
-            else
-            {
-                ref int mbCooldown = ref mbCooldownRef!(__instance.mentalBreaker);
-                if (mbCooldown > 0 && pawn.Awake())
+                if (foreignMbTick)
                 {
-                    mbCooldown -= delta;
+                    mb.MentalBreakerTickInterval(delta);
                 }
-            }
-
-            if (foreignMfgTick)
-            {
-                __instance.mentalFitGenerator.TickInterval(delta);
-            }
-            else
-            {
-                ref int fitCooldown = ref mfgCooldownRef!(__instance.mentalFitGenerator);
-                if (fitCooldown > 0)
+                else if (pawn.IsHashIntervalTick(150, delta))
                 {
-                    if (pawn.Awake())
+                    mb.MentalBreakerTickInterval(delta);
+                }
+                else
+                {
+                    ref int mbCooldown = ref mbCooldownRef!(mb);
+                    if (mbCooldown > 0 && pawn.Awake())
                     {
-                        fitCooldown -= delta;
+                        mbCooldown -= delta;
                     }
                 }
-                else if (DefDatabase<MentalFitDef>.DefCount > 0 && pawn.IsHashIntervalTick(150, delta))
+            }
+
+            MentalFitGenerator? mfg = __instance.mentalFitGenerator;
+            if (mfg != null)
+            {
+                if (foreignMfgTick)
                 {
-                    __instance.mentalFitGenerator.TickInterval(delta);
+                    mfg.TickInterval(delta);
+                }
+                else
+                {
+                    ref int fitCooldown = ref mfgCooldownRef!(mfg);
+                    if (fitCooldown > 0)
+                    {
+                        if (pawn.Awake())
+                        {
+                            fitCooldown -= delta;
+                        }
+                    }
+                    else if (DefDatabase<MentalFitDef>.DefCount > 0 && pawn.IsHashIntervalTick(150, delta))
+                    {
+                        mfg.TickInterval(delta);
+                    }
                 }
             }
 
-            if (foreignInspTick || inspCurStateRef!(__instance.inspirationHandler) != null || pawn.IsHashIntervalTick(100, delta))
+            InspirationHandler? insp = __instance.inspirationHandler;
+            if (insp != null && (foreignInspTick || inspCurStateRef!(insp) != null || pawn.IsHashIntervalTick(100, delta)))
             {
-                __instance.inspirationHandler.InspirationHandlerTickInterval(delta);
+                insp.InspirationHandlerTickInterval(delta);
             }
 
             if (__instance.applyBedThoughtsTick != 0 && !pawn.GetPosture().Laying())
@@ -624,29 +650,33 @@ internal static class FastPawnDeepTickOpt
             }
 
             if (pawn.Spawned
+                && pawn.Map is { } map
+                && pawn.RaceProps != null
                 && pawn.RaceProps.IsFlesh
-                && pawn.needs?.mood != null
+                && pawn.needs?.mood?.thoughts?.memories is { } mems
                 && pawn.IsHashIntervalTick(120, delta))
             {
-                Map map = pawn.Map;
                 IntVec3 pos = pawn.Position;
-                TerrainDef terrain = pos.GetTerrain(map);
-                ThoughtDef? travThought = terrain.traversedThought;
+                TerrainDef? terrain = pos.GetTerrain(map);
+                ThoughtDef? travThought = terrain?.traversedThought;
                 if (travThought != null && (travThought != ThoughtDefOf.SoakingWet || GenTicks.TicksGame - __instance.lastSwamTick >= 7500))
                 {
-                    pawn.needs.mood.thoughts.memories.TryGainMemoryFast(travThought);
+                    mems.TryGainMemoryFast(travThought);
                 }
 
-                WeatherDef weather = map.weatherManager.CurWeatherLerped;
-                ThoughtDef? wThought = weather.weatherThought;
-                if (wThought != null && (wThought != ThoughtDefOf.SoakingWet || GenTicks.TicksGame - __instance.lastSwamTick >= 7500))
+                WeatherDef? weather = map.weatherManager?.CurWeatherLerped;
+                ThoughtDef? wThought = weather?.weatherThought;
+                if (wThought != null
+                    && wThought.stages != null
+                    && wThought.stages.Count > 0
+                    && (wThought != ThoughtDefOf.SoakingWet || GenTicks.TicksGame - __instance.lastSwamTick >= 7500))
                 {
                     bool roofed = pos.Roofed(map);
                     bool singleStage = wThought.stages.Count == 1;
                     if (!roofed || !singleStage)
                     {
                         int stage = !(singleStage | roofed) ? 1 : 0;
-                        pawn.needs.mood.thoughts.memories.TryGainMemoryFast(wThought, stage);
+                        mems.TryGainMemoryFast(wThought, stage);
                     }
                 }
 
@@ -802,6 +832,10 @@ internal static class FastPawnDeepTickOpt
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool ThingMayHaveTerror(TerrorPolicy policy, Thing thing)
     {
+        if (thing?.def == null)
+        {
+            return false;
+        }
         if (DefMayHaveTerror(policy, thing.def))
         {
             return true;
@@ -847,13 +881,16 @@ internal static class FastPawnDeepTickOpt
 
         try
         {
-            Pawn pawn = obsPawnRef!(__instance);
-            List<Thought_MemoryObservationTerror> terrorThoughts = obsTerrorListRef!(__instance);
+            Pawn? pawn = obsPawnRef!(__instance);
+            List<Thought_MemoryObservationTerror>? terrorThoughts = obsTerrorListRef!(__instance);
+            if (pawn == null || terrorThoughts == null)
+            {
+                return true;
+            }
 
             MemoryThoughtHandler? memHandler = pawn.needs?.mood?.thoughts?.memories;
-            if (memHandler != null)
+            if (memHandler?.Memories is { } memories)
             {
-                List<Thought_Memory> memories = memHandler.Memories;
                 for (int i = memories.Count - 1; i >= 0; i--)
                 {
                     if (memories[i] is Thought_MemoryObservationTerror terrorMem)
@@ -886,40 +923,56 @@ internal static class FastPawnDeepTickOpt
                 (Region _, Region to) => pawnPos.InHorDistOf(to.extentsClose.ClosestCellTo(pawnPos), 5f),
                 (Region reg) =>
                 {
-                    ListerThings lister = reg.ListerThings;
-
-                    List<Thing> corpses = lister.ThingsInGroup(ThingRequestGroup.Corpse);
-                    for (int i = 0; i < corpses.Count; i++)
+                    ListerThings? lister = reg.ListerThings;
+                    if (lister == null)
                     {
-                        Thing item = corpses[i];
-                        if (item.Position.InHorDistOf(pawnPos, 5f)
-                            && GenSight.LineOfSight(item.Position, pawnPos, map, skipFirstCell: true))
+                        return false;
+                    }
+
+                    List<Thing>? corpses = lister.ThingsInGroup(ThingRequestGroup.Corpse);
+                    if (corpses != null)
+                    {
+                        for (int i = 0; i < corpses.Count; i++)
                         {
-                            ObserveCandidate(item, pawn, memHandler, terrorThoughts, checkTerror, terrorPolicy);
+                            Thing item = corpses[i];
+                            if (item != null
+                                && item.Position.InHorDistOf(pawnPos, 5f)
+                                && GenSight.LineOfSight(item.Position, pawnPos, map, skipFirstCell: true))
+                            {
+                                ObserveCandidate(item, pawn, memHandler, terrorThoughts, checkTerror, terrorPolicy);
+                            }
                         }
                     }
 
-                    List<Thing> pawns = lister.ThingsInGroup(ThingRequestGroup.Pawn);
-                    for (int i = 0; i < pawns.Count; i++)
+                    List<Thing>? pawns = lister.ThingsInGroup(ThingRequestGroup.Pawn);
+                    if (pawns != null)
                     {
-                        Thing item = pawns[i];
-                        if ((item is IObservedThoughtGiver || (checkTerror && ThingMayHaveTerror(terrorPolicy!, item)))
-                            && item.Position.InHorDistOf(pawnPos, 5f)
-                            && GenSight.LineOfSight(item.Position, pawnPos, map, skipFirstCell: true))
+                        for (int i = 0; i < pawns.Count; i++)
                         {
-                            ObserveCandidate(item, pawn, memHandler, terrorThoughts, checkTerror, terrorPolicy);
+                            Thing item = pawns[i];
+                            if (item != null
+                                && (item is IObservedThoughtGiver || (checkTerror && ThingMayHaveTerror(terrorPolicy!, item)))
+                                && item.Position.InHorDistOf(pawnPos, 5f)
+                                && GenSight.LineOfSight(item.Position, pawnPos, map, skipFirstCell: true))
+                            {
+                                ObserveCandidate(item, pawn, memHandler, terrorThoughts, checkTerror, terrorPolicy);
+                            }
                         }
                     }
 
-                    List<Thing> buildings = lister.ThingsInGroup(ThingRequestGroup.BuildingArtificial);
-                    for (int i = 0; i < buildings.Count; i++)
+                    List<Thing>? buildings = lister.ThingsInGroup(ThingRequestGroup.BuildingArtificial);
+                    if (buildings != null)
                     {
-                        Thing item = buildings[i];
-                        if ((item is IObservedThoughtGiver || (checkTerror && ThingMayHaveTerror(terrorPolicy!, item)))
-                            && item.Position.InHorDistOf(pawnPos, 5f)
-                            && GenSight.LineOfSight(item.Position, pawnPos, map, skipFirstCell: true))
+                        for (int i = 0; i < buildings.Count; i++)
                         {
-                            ObserveCandidate(item, pawn, memHandler, terrorThoughts, checkTerror, terrorPolicy);
+                            Thing item = buildings[i];
+                            if (item != null
+                                && (item is IObservedThoughtGiver || (checkTerror && ThingMayHaveTerror(terrorPolicy!, item)))
+                                && item.Position.InHorDistOf(pawnPos, 5f)
+                                && GenSight.LineOfSight(item.Position, pawnPos, map, skipFirstCell: true))
+                            {
+                                ObserveCandidate(item, pawn, memHandler, terrorThoughts, checkTerror, terrorPolicy);
+                            }
                         }
                     }
 
@@ -1054,9 +1107,9 @@ internal static class FastPawnDeepTickOpt
         });
     }
 
-    private static bool GetStyleDominancePrefix(Thing t, Ideo ideo, ref float __result)
+    private static bool GetStyleDominancePrefix(Thing? t, Ideo? ideo, ref float __result)
     {
-        if (!CompatManager.IsActive(FeatureId.FastPawnDeepTick))
+        if (!CompatManager.IsActive(FeatureId.FastPawnDeepTick) || t == null || t.def == null || ideo == null)
         {
             return true;
         }
@@ -1093,8 +1146,8 @@ internal static class FastPawnDeepTickOpt
             if (!def.canGenerateDefaultDesignator)
             {
                 float val = t.GetStatValue(StatDefOf.StyleDominance);
-                bool matches = ideo.cachedPossibleBuildables.Contains(def)
-                    || (t.StyleSourcePrecept != null && ideo.PreceptsListForReading.Contains(t.StyleSourcePrecept));
+                bool matches = (ideo.cachedPossibleBuildables != null && ideo.cachedPossibleBuildables.Contains(def))
+                    || (t.StyleSourcePrecept != null && ideo.PreceptsListForReading != null && ideo.PreceptsListForReading.Contains(t.StyleSourcePrecept));
                 __result = matches ? val : -val;
                 CompatManager.RecordHit(FeatureId.FastPawnDeepTick);
                 return false;
@@ -1123,10 +1176,12 @@ internal static class FastPawnDeepTickOpt
                 int count = globals.Count;
                 for (int i = 0; i < count; i++)
                 {
-                    JobCondition cond = globals[i]();
+                    Func<JobCondition>? fn = globals[i];
+                    if (fn == null) continue;
+                    JobCondition cond = fn();
                     if (cond != JobCondition.Ongoing)
                     {
-                        if (pawn.jobs.debugLog)
+                        if (pawn.jobs != null && pawn.jobs.debugLog)
                         {
                             pawn.jobs.DebugLogEvent(driver.GetType().Name + " ends current job " + job.ToStringSafe() + " because of globalFailConditions[" + i + "]");
                         }
@@ -1142,10 +1197,12 @@ internal static class FastPawnDeepTickOpt
                 int count = endConds.Count;
                 for (int j = 0; j < count; j++)
                 {
-                    JobCondition cond = endConds[j]();
+                    Func<JobCondition>? fn = endConds[j];
+                    if (fn == null) continue;
+                    JobCondition cond = fn();
                     if (cond != JobCondition.Ongoing)
                     {
-                        if (pawn.jobs.debugLog)
+                        if (pawn.jobs != null && pawn.jobs.debugLog)
                         {
                             pawn.jobs.DebugLogEvent($"{driver.GetType().Name} ends current job {job.ToStringSafe()} because of toil {curToil.ToStringSafe()} at toils[{toilIdx}].endConditions[{j}]");
                         }
@@ -1183,10 +1240,10 @@ internal static class FastPawnDeepTickOpt
 
             Job? job = __instance.job;
             int idx = jdCurToilIndexRef!(__instance);
-            List<Toil> toils = jdToilsRef!(__instance);
+            List<Toil>? toils = jdToilsRef!(__instance);
             Toil? curToil = null;
 
-            if (idx >= 0 && job != null && pawn.CurJob == job)
+            if (idx >= 0 && job != null && toils != null && pawn.CurJob == job)
             {
                 if (idx >= toils.Count)
                 {
@@ -1200,7 +1257,7 @@ internal static class FastPawnDeepTickOpt
 
             if (curToil == null)
             {
-                if (!pawn.stances.FullBodyBusy || jdCanStartBusyFn!(__instance))
+                if (pawn.stances == null || !pawn.stances.FullBodyBusy || jdCanStartBusyFn!(__instance))
                 {
                     __instance.ReadyForNextToil();
                 }
@@ -1229,7 +1286,7 @@ internal static class FastPawnDeepTickOpt
                     }
                     break;
                 case ToilCompleteMode.FinishedBusy:
-                    if (!pawn.stances.FullBodyBusy)
+                    if (pawn.stances == null || !pawn.stances.FullBodyBusy)
                     {
                         __instance.ReadyForNextToil();
                         CompatManager.RecordHit(FeatureId.FastPawnDeepTick);
@@ -1246,7 +1303,12 @@ internal static class FastPawnDeepTickOpt
             }
 
             Job? startingJob = pawn.CurJob;
-            int startingJobId = startingJob!.loadID;
+            if (startingJob == null)
+            {
+                CompatManager.RecordHit(FeatureId.FastPawnDeepTick);
+                return false;
+            }
+            int startingJobId = startingJob.loadID;
 
             List<Action>? preTick = curToil.preTickActions;
             if (preTick != null && preTick.Count > 0)
@@ -1307,15 +1369,19 @@ internal static class FastPawnDeepTickOpt
             }
 
             Job? job = __instance.job;
-            Pawn pawn = __instance.pawn;
+            Pawn? pawn = __instance.pawn;
             int idx = jdCurToilIndexRef!(__instance);
-            List<Toil> toils = jdToilsRef!(__instance);
-            if (idx < 0 || job == null || pawn.CurJob != job || idx >= toils.Count)
+            List<Toil>? toils = jdToilsRef!(__instance);
+            if (pawn == null || toils == null || idx < 0 || job == null || pawn.CurJob != job || idx >= toils.Count)
             {
                 return true;
             }
 
-            Toil curToil = toils[idx];
+            Toil? curToil = toils[idx];
+            if (curToil == null)
+            {
+                return true;
+            }
             if ((curToil.preTickIntervalActions == null || curToil.preTickIntervalActions.Count == 0)
                 && curToil.tickIntervalAction == null)
             {

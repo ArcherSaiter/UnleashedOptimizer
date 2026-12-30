@@ -15,6 +15,8 @@ internal static class TieredStatCacheOpt
     private const byte TierBypass = 0;
     private const byte TierShort = 1;
     private const byte TierEvent = 2;
+    private const byte TierSlowEvent = 3;
+    private const byte TierDeterioration = 4;
 
     private const int SlotCount = 64;
     private const int SlotMask = SlotCount - 1;
@@ -155,6 +157,20 @@ internal static class TieredStatCacheOpt
         typeof(StatWorker_ForagedNutritionPerDay),
         typeof(StatWorker_Wildness),
         typeof(StatWorker_MechEnergyLossPerHP)
+    };
+
+    private static readonly HashSet<string> SlowEventStatDefNames = new(StringComparer.Ordinal)
+    {
+        "ComfyTemperatureMin",
+        "ComfyTemperatureMax",
+        "MaxNutrition",
+        "MentalBreakThreshold",
+        "DoorOpenSpeed",
+        "FilthRate",
+        "CarryWeight",
+        "VacuumResistance",
+        "MaxHitPoints",
+        "PsychicSensitivity"
     };
 
     private static readonly ConditionalWeakTable<Thing, ThingStatTable> Tables = new();
@@ -368,6 +384,18 @@ internal static class TieredStatCacheOpt
         }
     }
 
+    internal static bool IsSlowEventSafe(StatDef? stat)
+    {
+        if (stat == null || stat.immutable)
+        {
+            return false;
+        }
+        bool cacheModded = UnleashedOptimizerMod.Settings?.CacheModdedStatParts ?? false;
+        byte[] tiers = EnsureTierTable(cacheModded);
+        ushort idx = stat.index;
+        return idx < tiers.Length && tiers[idx] == TierSlowEvent;
+    }
+
     private static byte ClassifyStat(StatDef stat, bool cacheModdedParts)
     {
         if (stat.immutable || stat == StatDefOf.Mass)
@@ -378,7 +406,11 @@ internal static class TieredStatCacheOpt
         byte tier = TierEvent;
         if (stat.workerClass != typeof(StatWorker))
         {
-            if (SafeStatWorkerSubclasses.Contains(stat.workerClass))
+            if (stat.workerClass == typeof(StatWorker_VacuumResistance))
+            {
+                tier = TierEvent;
+            }
+            else if (SafeStatWorkerSubclasses.Contains(stat.workerClass))
             {
                 tier = TierShort;
             }
@@ -389,36 +421,44 @@ internal static class TieredStatCacheOpt
         }
 
         List<StatPart>? parts = stat.parts;
-        if (parts == null || parts.Count == 0)
+        if (parts != null && parts.Count > 0)
         {
-            return tier;
-        }
-
-        for (int i = 0; i < parts.Count; i++)
-        {
-            StatPart? part = parts[i];
-            if (part == null)
+            for (int i = 0; i < parts.Count; i++)
             {
-                return TierBypass;
-            }
-            Type t = part.GetType();
-            if (BypassStatParts.Contains(t))
-            {
-                return TierBypass;
-            }
-            if (ShortTtlStatParts.Contains(t))
-            {
-                tier = TierShort;
-                continue;
-            }
-            if (!EventTtlStatParts.Contains(t))
-            {
-                if (!cacheModdedParts)
+                StatPart? part = parts[i];
+                if (part == null)
                 {
                     return TierBypass;
                 }
-                tier = TierShort;
+                Type t = part.GetType();
+                if (BypassStatParts.Contains(t))
+                {
+                    return TierBypass;
+                }
+                if (ShortTtlStatParts.Contains(t))
+                {
+                    tier = TierShort;
+                    continue;
+                }
+                if (!EventTtlStatParts.Contains(t))
+                {
+                    if (!cacheModdedParts)
+                    {
+                        return TierBypass;
+                    }
+                    tier = TierShort;
+                }
             }
+        }
+
+        if (stat == StatDefOf.DeteriorationRate && tier != TierBypass)
+        {
+            return TierDeterioration;
+        }
+
+        if (tier == TierEvent && stat.defName != null && SlowEventStatDefNames.Contains(stat.defName))
+        {
+            return TierSlowEvent;
         }
 
         return tier;
@@ -428,6 +468,53 @@ internal static class TieredStatCacheOpt
     private static int GetIdeoId(Thing thing)
     {
         return thing is Pawn { Ideo: { } ideo } ? ideo.currentCacheId : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetDeteriorationEnvSig(Thing thing)
+    {
+        unchecked
+        {
+            if (!thing.Spawned)
+            {
+                int holderHash = thing.ParentHolder != null ? RuntimeHelpers.GetHashCode(thing.ParentHolder) : 0;
+                return (holderHash & 0x7FFFFFF) | (1 << 28);
+            }
+
+            Map? map = thing.Map;
+            if (map == null)
+            {
+                return 0;
+            }
+
+            IntVec3 pos = thing.Position;
+            int sig = (map.uniqueID * 397) ^ (pos.x * 73856093) ^ (pos.z * 19349663);
+            if (pos.InBounds(map))
+            {
+                if (map.roofGrid != null && map.roofGrid.Roofed(pos))
+                {
+                    sig ^= 1 << 20;
+                }
+                if (ModsConfig.BiotechActive && map.pollutionGrid != null && map.pollutionGrid.IsPolluted(pos))
+                {
+                    sig ^= 1 << 21;
+                }
+            }
+            if (map.weatherManager != null && map.weatherManager.RainRate > 0f)
+            {
+                sig ^= 1 << 22;
+            }
+            GameConditionManager? gcm = map.gameConditionManager;
+            if (gcm != null)
+            {
+                List<GameCondition>? conds = gcm.ActiveConditions;
+                if (conds != null)
+                {
+                    sig ^= (conds.Count & 0x3F) << 23;
+                }
+            }
+            return sig;
+        }
     }
 
     private static bool GetValueReqPrefix(
@@ -510,10 +597,17 @@ internal static class TieredStatCacheOpt
                 return true;
             }
 
-            int ttl = tier == TierShort
-                ? (settings?.StatCacheShortTicks ?? 15)
-                : (settings?.StatCacheEventTicks ?? 60);
-            if (cacheStaleAfterTicks > 0 && cacheStaleAfterTicks < ttl)
+            int eventTtl = settings?.StatCacheEventTicks ?? 60;
+            int ttl = tier switch
+            {
+                TierShort => settings?.StatCacheShortTicks ?? 15,
+                TierSlowEvent => Math.Max(eventTtl * 10, 600),
+                TierDeterioration => Math.Max(eventTtl * 10, 1200),
+                _ => eventTtl
+            };
+            // Only let vanilla's tiny cacheStaleAfterTicks clamp volatile TierShort stats;
+            // TierEvent / TierSlowEvent / TierDeterioration already have instant event/env invalidation.
+            if (tier == TierShort && cacheStaleAfterTicks > 0 && cacheStaleAfterTicks < ttl)
             {
                 ttl = cacheStaleAfterTicks;
             }
@@ -537,7 +631,7 @@ internal static class TieredStatCacheOpt
             }
             int now = GenTicks.TicksGame;
             int epoch = Volatile.Read(ref tbl.Epoch);
-            int ideoId = GetIdeoId(thing);
+            int ideoId = tier == TierDeterioration ? GetDeteriorationEnvSig(thing) : GetIdeoId(thing);
             int gGen = Volatile.Read(ref globalStatGen);
 
             int slotIdx = statIdx & SlotMask;

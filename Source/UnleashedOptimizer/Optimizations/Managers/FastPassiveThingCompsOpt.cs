@@ -89,6 +89,14 @@ internal static class FastPassiveThingCompsOpt
         public InstanceCompPlan? Current;
     }
 
+    private sealed class DoorOpenTicksCache
+    {
+        public int Tick = -1;
+        public int SessionGen;
+        public bool PowerOn;
+        public int TicksToOpen;
+    }
+
     // --- CompFireOverlay ---
     private static AccessTools.FieldRef<CompFireOverlayBase, int>? startedGrowingAtTickRef;
 
@@ -115,13 +123,22 @@ internal static class FastPassiveThingCompsOpt
     private static Action<CompMaintainable>? maintCheckDamageFn;
     private static readonly ConditionalWeakTable<CompMaintainable, MaintainCache> MaintainCaches = new();
 
-    // --- Active-only ThingWithComps.Tick/TickInterval & Idle Building_Door.Tick ---
+    // --- Active-only ThingWithComps.Tick/TickInterval & Idle/Open Building_Door.Tick ---
     private static AccessTools.FieldRef<ThingWithComps, List<ThingComp>?>? twcCompsRef;
     private static AccessTools.FieldRef<List<ThingComp>, int>? compListVerRef;
     private static AccessTools.FieldRef<Building_Door, bool>? doorOpenIntRef;
+    private static AccessTools.FieldRef<Building_Door, bool>? doorHoldOpenIntRef;
     private static AccessTools.FieldRef<Building_Door, int>? doorTicksOpenRef;
     private static AccessTools.FieldRef<Building_Door, int>? doorTicksSinceOpenRef;
+    private static AccessTools.FieldRef<Building_Door, int>? doorTicksUntilCloseRef;
+    private static AccessTools.FieldRef<Building_Door, int>? doorLastFriendlyTouchRef;
+    private static AccessTools.FieldRef<Building_Door, Pawn?>? doorApproachingPawnRef;
     private static AccessTools.FieldRef<Building_Door, bool>? doorFreePassageClearedRef;
+    private static Action<Building_Door, Map>? doorClearReachabilityFn;
+    private static Func<Building_Door, bool>? doorTryCloseFn;
+    private static Func<Building_Door, bool>? doorAlwaysOpenFn;
+    private static readonly ConditionalWeakTable<Building_Door, DoorOpenTicksCache> DoorOpenTicksCaches = new();
+    private static int doorCacheSessionGen = 1;
 
     private static readonly ConcurrentDictionary<Type, bool> CompOverridesTickCache = new();
     private static readonly ConcurrentDictionary<Type, bool> CompOverridesIntervalCache = new();
@@ -130,13 +147,22 @@ internal static class FastPassiveThingCompsOpt
     private static DefCompTickInfo?[] defInfoByIndex = Array.Empty<DefCompTickInfo?>();
     private static MethodInfo? mInitComps;
     private static MethodInfo? mTwcTickMethod;
+    private static MethodInfo? mDoorOpenPct;
+    private static MethodInfo? mDoorAlwaysOpen;
+    private static MethodInfo? mDoorCheckFriendly;
+    private static MethodInfo? mDoorTryClose;
     private static Action<ThingWithComps>? callBaseTwcTick;
     private static volatile bool foreignInitComps;
     private static volatile bool foreignTwcTickNonWpp;
+    private static volatile bool foreignOpenDoorHelpers;
     private static int compClassEpoch = 1;
+
+    [ThreadStatic]
+    private static bool tlInTicksToOpenNow;
 
     public static void Install(Harmony harmony)
     {
+        IdleVanillaCompFilter.EnsureInitialized(harmony);
         string baseId = FeatureRegistry.Get(FeatureId.FastPassiveThingComps).SubId;
 
         // Sub-patch A: CompFireOverlay
@@ -260,11 +286,48 @@ internal static class FastPassiveThingCompsOpt
         }
 
         doorOpenIntRef = ReflectionUtil.TryFieldRef<Building_Door, bool>("openInt");
+        doorHoldOpenIntRef = ReflectionUtil.TryFieldRef<Building_Door, bool>("holdOpenInt");
         doorTicksOpenRef = ReflectionUtil.TryFieldRef<Building_Door, int>("ticksOpen");
         doorTicksSinceOpenRef = ReflectionUtil.TryFieldRef<Building_Door, int>("ticksSinceOpen");
+        doorTicksUntilCloseRef = ReflectionUtil.TryFieldRef<Building_Door, int>("ticksUntilClose");
+        doorLastFriendlyTouchRef = ReflectionUtil.TryFieldRef<Building_Door, int>("lastFriendlyTouchTick");
+        doorApproachingPawnRef = ReflectionUtil.TryFieldRef<Building_Door, Pawn?>("approachingPawn");
         doorFreePassageClearedRef = ReflectionUtil.TryFieldRef<Building_Door, bool>("freePassageWhenClearedReachabilityCache");
         MethodInfo? mDoorTick = AccessTools.DeclaredMethod(typeof(Building_Door), "Tick", Type.EmptyTypes);
         MethodInfo? mDoorFreePassage = AccessTools.PropertyGetter(typeof(Building_Door), nameof(Building_Door.FreePassage));
+        MethodInfo? mDoorTicksToOpen = AccessTools.PropertyGetter(typeof(Building_Door), nameof(Building_Door.TicksToOpenNow));
+        MethodInfo? mDoorClearReach = AccessTools.DeclaredMethod(typeof(Building_Door), "ClearReachabilityCache", new[] { typeof(Map) });
+        mDoorTryClose = AccessTools.DeclaredMethod(typeof(Building_Door), "DoorTryClose", Type.EmptyTypes);
+        mDoorOpenPct = AccessTools.PropertyGetter(typeof(Building_Door), "OpenPct");
+        mDoorAlwaysOpen = AccessTools.PropertyGetter(typeof(Building_Door), "AlwaysOpen");
+        mDoorCheckFriendly = AccessTools.DeclaredMethod(typeof(Building_Door), nameof(Building_Door.CheckFriendlyTouched), new[] { typeof(Pawn) });
+
+        if (mDoorClearReach != null)
+        {
+            doorClearReachabilityFn = (Action<Building_Door, Map>)Delegate.CreateDelegate(typeof(Action<Building_Door, Map>), mDoorClearReach);
+        }
+        if (mDoorTryClose != null)
+        {
+            doorTryCloseFn = (Func<Building_Door, bool>)Delegate.CreateDelegate(typeof(Func<Building_Door, bool>), mDoorTryClose);
+        }
+        if (mDoorAlwaysOpen != null)
+        {
+            doorAlwaysOpenFn = (Func<Building_Door, bool>)Delegate.CreateDelegate(typeof(Func<Building_Door, bool>), mDoorAlwaysOpen);
+        }
+
+        if (mDoorTicksToOpen != null)
+        {
+            var hDoorOpen = new Harmony(baseId + ".dooropen");
+            hDoorOpen.Patch(
+                mDoorTicksToOpen,
+                prefix: new HarmonyMethod(typeof(FastPassiveThingCompsOpt), nameof(DoorTicksToOpenNowPrefix)) { priority = Priority.Low });
+            CompatManager.RegisterGuard(
+                FeatureId.FastPassiveThingComps,
+                mDoorTicksToOpen,
+                GuardMode.StepAsideOnConflict,
+                allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
+                subHarmony: hDoorOpen);
+        }
 
         if (compsDispatchReady
             && doorOpenIntRef != null
@@ -290,6 +353,28 @@ internal static class FastPassiveThingCompsOpt
                 allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix,
                 subHarmony: hDoor);
             CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mCompTick, GuardMode.StepAsideOnAnyForeignPatch, subHarmony: hDoor);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mDoorOpenPct, GuardMode.ObserveCoexist, allowOwnerPrefix: ReflectionUtil.WppOwnerPrefix, subHarmony: hDoor);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mDoorAlwaysOpen, GuardMode.ObserveCoexist, subHarmony: hDoor);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mDoorCheckFriendly, GuardMode.ObserveCoexist, subHarmony: hDoor);
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mDoorTryClose, GuardMode.ObserveCoexist, subHarmony: hDoor);
+        }
+
+        // Sub-patch J: Standalone CompHoldingPlatformTarget & CompOverseerSubject fast-skip prefixes
+        // (covers non-fused tick paths when FusedPawnTick is stepped aside or disabled)
+        MethodInfo? mHoldingTick = AccessTools.DeclaredMethod(typeof(CompHoldingPlatformTarget), nameof(ThingComp.CompTick), Type.EmptyTypes);
+        if (mHoldingTick != null)
+        {
+            var hHold = new Harmony(baseId + ".holdingtarget");
+            hHold.Patch(mHoldingTick, prefix: new HarmonyMethod(typeof(FastPassiveThingCompsOpt), nameof(HoldingPlatformTargetTickPrefix)) { priority = Priority.High });
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mHoldingTick, GuardMode.StepAsideOnConflict, subHarmony: hHold);
+        }
+
+        MethodInfo? mOverseerTick = AccessTools.DeclaredMethod(typeof(CompOverseerSubject), nameof(ThingComp.CompTick), Type.EmptyTypes);
+        if (mOverseerTick != null)
+        {
+            var hOver = new Harmony(baseId + ".overseersubject");
+            hOver.Patch(mOverseerTick, prefix: new HarmonyMethod(typeof(FastPassiveThingCompsOpt), nameof(OverseerSubjectTickPrefix)) { priority = Priority.High });
+            CompatManager.RegisterGuard(FeatureId.FastPassiveThingComps, mOverseerTick, GuardMode.StepAsideOnConflict, subHarmony: hOver);
         }
 
         ResetCompClassification();
@@ -311,6 +396,8 @@ internal static class FastPassiveThingCompsOpt
         ScheduleCaches.Clear();
         SpawnerCaches.Clear();
         MaintainCaches.Clear();
+        DoorOpenTicksCaches.Clear();
+        Interlocked.Increment(ref doorCacheSessionGen);
         ResetCompClassification();
     }
 
@@ -318,6 +405,10 @@ internal static class FastPassiveThingCompsOpt
     {
         foreignInitComps = ReflectionUtil.HasForeignPatch(mInitComps);
         foreignTwcTickNonWpp = ReflectionUtil.HasForeignPatch(mTwcTickMethod, ReflectionUtil.WppOwnerPrefix);
+        foreignOpenDoorHelpers = ReflectionUtil.HasForeignPatch(mDoorOpenPct, ReflectionUtil.WppOwnerPrefix)
+            || ReflectionUtil.HasForeignPatch(mDoorAlwaysOpen)
+            || ReflectionUtil.HasForeignPatch(mDoorCheckFriendly)
+            || ReflectionUtil.HasForeignPatch(mDoorTryClose);
         CompOverridesTickCache.Clear();
         CompOverridesIntervalCache.Clear();
         lock (DefInfoLock)
@@ -800,7 +891,11 @@ internal static class FastPassiveThingCompsOpt
                     int ci = idxArr[i];
                     if ((uint)ci < (uint)comps.Count)
                     {
-                        comps[ci].CompTick();
+                        ThingComp c = comps[ci];
+                        if (!IdleVanillaCompFilter.ShouldSkipCompTick(c))
+                        {
+                            c.CompTick();
+                        }
                     }
                 }
                 CompatManager.RecordHit(FeatureId.FastPassiveThingComps);
@@ -818,7 +913,11 @@ internal static class FastPassiveThingCompsOpt
 
         for (int i = 0; i < active.Length; i++)
         {
-            active[i].CompTick();
+            ThingComp c = active[i];
+            if (!IdleVanillaCompFilter.ShouldSkipCompTick(c))
+            {
+                c.CompTick();
+            }
         }
         CompatManager.RecordHit(FeatureId.FastPassiveThingComps);
     }
@@ -920,6 +1019,127 @@ internal static class FastPassiveThingCompsOpt
         }
     }
 
+    private static bool HoldingPlatformTargetTickPrefix(CompHoldingPlatformTarget __instance)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastPassiveThingComps))
+        {
+            return true;
+        }
+
+        if (IdleVanillaCompFilter.CanSkipHoldingPlatformTarget(__instance))
+        {
+            CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool OverseerSubjectTickPrefix(CompOverseerSubject __instance)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastPassiveThingComps))
+        {
+            return true;
+        }
+
+        if (IdleVanillaCompFilter.CanSkipOverseerSubject(__instance))
+        {
+            CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+            return false;
+        }
+
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetCachedDoorTicksToOpen(Building_Door door)
+    {
+        if (Current.ProgramState != ProgramState.Playing || Scribe.mode != LoadSaveMode.Inactive || door.def?.building == null)
+        {
+            return door.TicksToOpenNow;
+        }
+
+        int now = GenTicks.TicksGame;
+        int sess = Volatile.Read(ref doorCacheSessionGen);
+        bool powerOn = door.DoorPowerOn;
+        DoorOpenTicksCache cache = DoorOpenTicksCaches.GetOrCreateValue(door);
+        if (cache.SessionGen == sess
+            && cache.PowerOn == powerOn
+            && cache.Tick >= 0
+            && (uint)(now - cache.Tick) < 600u)
+        {
+            return cache.TicksToOpen;
+        }
+
+        float num = 45f / door.GetStatValue(StatDefOf.DoorOpenSpeed);
+        num = !powerOn
+            ? num * door.def.building.unpoweredDoorOpenSpeedFactor
+            : num * (0.25f * door.def.building.poweredDoorOpenSpeedFactor);
+        int computed = Mathf.RoundToInt(num);
+
+        cache.SessionGen = sess;
+        cache.PowerOn = powerOn;
+        cache.TicksToOpen = computed;
+        cache.Tick = now;
+        return computed;
+    }
+
+    private static bool DoorTicksToOpenNowPrefix(Building_Door __instance, ref int __result)
+    {
+        if (!CompatManager.IsActive(FeatureId.FastPassiveThingComps)
+            || tlInTicksToOpenNow
+            || __instance == null
+            || Current.ProgramState != ProgramState.Playing
+            || Scribe.mode != LoadSaveMode.Inactive
+            || __instance.def?.building == null)
+        {
+            return true;
+        }
+
+        try
+        {
+            int now = GenTicks.TicksGame;
+            int sess = Volatile.Read(ref doorCacheSessionGen);
+            bool powerOn = __instance.DoorPowerOn;
+            DoorOpenTicksCache cache = DoorOpenTicksCaches.GetOrCreateValue(__instance);
+            if (cache.SessionGen == sess
+                && cache.PowerOn == powerOn
+                && cache.Tick >= 0
+                && (uint)(now - cache.Tick) < 600u)
+            {
+                __result = cache.TicksToOpen;
+                CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+                return false;
+            }
+
+            tlInTicksToOpenNow = true;
+            try
+            {
+                float num = 45f / __instance.GetStatValue(StatDefOf.DoorOpenSpeed);
+                num = !powerOn
+                    ? num * __instance.def.building.unpoweredDoorOpenSpeedFactor
+                    : num * (0.25f * __instance.def.building.poweredDoorOpenSpeedFactor);
+                int computed = Mathf.RoundToInt(num);
+                cache.SessionGen = sess;
+                cache.PowerOn = powerOn;
+                cache.TicksToOpen = computed;
+                cache.Tick = now;
+                __result = computed;
+                CompatManager.RecordHit(FeatureId.FastPassiveThingComps);
+                return false;
+            }
+            finally
+            {
+                tlInTicksToOpenNow = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            CompatManager.ReportRuntimeError(FeatureId.FastPassiveThingComps, ex);
+            return true;
+        }
+    }
+
     private static bool IdleDoorTickPrefix(Building_Door __instance)
     {
         if (!CompatManager.IsActive(FeatureId.FastPassiveThingComps))
@@ -929,35 +1149,174 @@ internal static class FastPassiveThingCompsOpt
 
         try
         {
-            if (__instance.GetType() != typeof(Building_Door)
-                || doorOpenIntRef!(__instance)
-                || doorTicksSinceOpenRef!(__instance) != 0
-                || doorFreePassageClearedRef!(__instance))
+            if (__instance.GetType() != typeof(Building_Door))
             {
                 return true;
             }
 
-            int eqInterval = __instance.def?.building?.doorTempEqualizeIntervalClosed ?? 0;
-            if (eqInterval <= 0 || __instance.IsHashIntervalTick(eqInterval))
+            bool open = doorOpenIntRef!(__instance);
+            if (!open)
+            {
+                if (doorTicksSinceOpenRef!(__instance) != 0 || doorFreePassageClearedRef!(__instance))
+                {
+                    return true;
+                }
+
+                int eqInterval = __instance.def?.building?.doorTempEqualizeIntervalClosed ?? 0;
+                if (eqInterval <= 0 || __instance.IsHashIntervalTick(eqInterval))
+                {
+                    return true;
+                }
+
+                ref int ticksOpen = ref doorTicksOpenRef!(__instance);
+                if (ticksOpen != 0)
+                {
+                    ticksOpen = 0;
+                }
+
+                if (foreignTwcTickNonWpp)
+                {
+                    callBaseTwcTick!(__instance);
+                    CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
+                }
+                else
+                {
+                    RunActiveCompsTick(__instance);
+                }
+                return false;
+            }
+
+            // Open door fast-path: eliminates double OccupiedRect scan, double DoorOpenSpeed queries,
+            // and checks approachingPawn != null BEFORE OpenPct >= 0.4f.
+            if (foreignOpenDoorHelpers
+                || doorHoldOpenIntRef == null
+                || doorTicksUntilCloseRef == null
+                || doorLastFriendlyTouchRef == null
+                || doorApproachingPawnRef == null
+                || doorClearReachabilityFn == null
+                || doorTryCloseFn == null
+                || doorAlwaysOpenFn == null)
             {
                 return true;
             }
 
-            ref int ticksOpen = ref doorTicksOpenRef!(__instance);
-            if (ticksOpen != 0)
+            Map? map = __instance.Map;
+            BuildingProperties? bldg = __instance.def?.building;
+            if (map == null || bldg == null)
             {
-                ticksOpen = 0;
+                return true;
             }
 
             if (foreignTwcTickNonWpp)
             {
                 callBaseTwcTick!(__instance);
-                CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
             }
             else
             {
                 RunActiveCompsTick(__instance);
             }
+
+            if (__instance.FreePassage != doorFreePassageClearedRef!(__instance))
+            {
+                doorClearReachabilityFn(__instance, map);
+            }
+
+            if (!doorOpenIntRef(__instance))
+            {
+                return false;
+            }
+
+            int ticksToOpen = GetCachedDoorTicksToOpen(__instance);
+            ref int ticksSinceOpen = ref doorTicksSinceOpenRef!(__instance);
+            if (ticksSinceOpen < ticksToOpen)
+            {
+                ticksSinceOpen++;
+            }
+
+            doorTicksOpenRef!(__instance)++;
+
+            // Single-pass pawn detection (zero CellRect enumerator overhead on standard 1x1 doors).
+            bool hasPawnOnDoor = false;
+            IntVec2 size = __instance.def!.size;
+            if (size.x == 1 && size.z == 1)
+            {
+                List<Thing> things = map.thingGrid.ThingsListAtFast(__instance.Position);
+                int count = things.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    if (things[i] is Pawn p)
+                    {
+                        hasPawnOnDoor = true;
+                        __instance.CheckFriendlyTouched(p);
+                    }
+                }
+            }
+            else
+            {
+                CellRect rect = __instance.OccupiedRect();
+                for (int z = rect.minZ; z <= rect.maxZ; z++)
+                {
+                    for (int x = rect.minX; x <= rect.maxX; x++)
+                    {
+                        List<Thing> things = map.thingGrid.ThingsListAtFast(new IntVec3(x, 0, z));
+                        int count = things.Count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            if (things[i] is Pawn p)
+                            {
+                                hasPawnOnDoor = true;
+                                __instance.CheckFriendlyTouched(p);
+                            }
+                        }
+                    }
+                }
+            }
+
+            int now = Find.TickManager.TicksGame;
+            ref int ticksUntilClose = ref doorTicksUntilCloseRef(__instance);
+            bool alwaysOpen = doorAlwaysOpenFn(__instance);
+            if (ticksUntilClose > 0 && !alwaysOpen)
+            {
+                if (hasPawnOnDoor)
+                {
+                    float closeFactor = __instance.DoorPowerOn
+                        ? bldg.poweredDoorCloseSpeedFactor
+                        : bldg.unpoweredDoorCloseSpeedFactor;
+                    ticksUntilClose = Mathf.FloorToInt(110f * closeFactor);
+                }
+
+                ticksUntilClose--;
+                if (ticksUntilClose <= 0 && !doorHoldOpenIntRef(__instance) && !doorTryCloseFn(__instance))
+                {
+                    ticksUntilClose = 1;
+                }
+            }
+            else if (!alwaysOpen && !__instance.HoldOpen && now < doorLastFriendlyTouchRef(__instance) + 120)
+            {
+                float closeFactor = __instance.DoorPowerOn
+                    ? bldg.poweredDoorCloseSpeedFactor
+                    : bldg.unpoweredDoorCloseSpeedFactor;
+                ticksUntilClose = Mathf.FloorToInt(110f * closeFactor);
+            }
+
+            int eqOpen = bldg.doorTempEqualizeIntervalOpen;
+            if (eqOpen > 0 && (now + __instance.thingIDNumber.HashOffset()) % eqOpen == 0)
+            {
+                GenTemperature.EqualizeTemperaturesThroughBuilding(__instance, bldg.doorTempEqualizeRate, twoWay: false);
+            }
+
+            ref Pawn? approaching = ref doorApproachingPawnRef(__instance);
+            if (approaching != null)
+            {
+                float openPct = ticksToOpen > 0 ? Mathf.Clamp01((float)ticksSinceOpen / (float)ticksToOpen) : 1f;
+                if (openPct >= 0.4f)
+                {
+                    map.fogGrid.Notify_PawnEnteringDoor(__instance, approaching);
+                    approaching = null;
+                }
+            }
+
+            CompatManager.RecordSkip(FeatureId.FastPassiveThingComps);
             return false;
         }
         catch (Exception ex)

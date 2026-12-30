@@ -213,6 +213,7 @@ internal static class FusedPawnTickOpt
     public static void Install(Harmony harmony)
     {
         HediffSetSnapshotCache.EnsureInitialized();
+        IdleVanillaCompFilter.EnsureInitialized(harmony);
 
         MethodInfo mPawnTick = AccessTools.DeclaredMethod(typeof(Pawn), "Tick", Type.EmptyTypes)
             ?? throw new InvalidOperationException("Pawn.Tick not found.");
@@ -765,7 +766,11 @@ internal static class FusedPawnTickOpt
                     ThingComp[] activeComps = st.ActiveComps;
                     for (int i = 0; i < activeComps.Length; i++)
                     {
-                        activeComps[i].CompTick();
+                        ThingComp comp = activeComps[i];
+                        if (!IdleVanillaCompFilter.ShouldSkipCompTick(comp))
+                        {
+                            comp.CompTick();
+                        }
                     }
                 }
             }
